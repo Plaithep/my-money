@@ -8,6 +8,16 @@ export const THAI_MONTHS_SHORT = [
   'ก.ค.', 'ส.ค.', 'ก.ย.', 'ต.ค.', 'พ.ย.', 'ธ.ค.',
 ] as const
 
+export const ENGLISH_MONTHS = [
+  'January', 'February', 'March', 'April', 'May', 'June',
+  'July', 'August', 'September', 'October', 'November', 'December',
+] as const
+
+export const ENGLISH_MONTHS_SHORT = [
+  'Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun',
+  'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec',
+] as const
+
 function pad2(n: number): string {
   return String(n).padStart(2, '0')
 }
@@ -47,15 +57,26 @@ export function lastNMonths(n: number, now: Date = new Date()): string[] {
   return Array.from({ length: n }, (_, i) => addMonths(cur, i - (n - 1)))
 }
 
-/** ป้ายชื่อเดือนภาษาไทยพร้อมปี พ.ศ. เช่น '2026-07' => 'กรกฎาคม 2569' */
+/** ป้ายชื่อเดือนพร้อมปี เช่น '2026-07' => 'กรกฎาคม 2569' หรือ 'July 2026' */
 export function monthLabel(month: string, short = false): string {
   const [y, m] = month.split('-').map(Number)
-  const names = short ? THAI_MONTHS_SHORT : THAI_MONTHS
-  return `${names[m - 1]} ${y + 543}`
+  const isEn = localStorage.getItem('locale') === 'en'
+  if (isEn) {
+    const names = short ? ENGLISH_MONTHS_SHORT : ENGLISH_MONTHS
+    return `${names[m - 1]} ${y}`
+  } else {
+    const names = short ? THAI_MONTHS_SHORT : THAI_MONTHS
+    return `${names[m - 1]} ${y + 543}`
+  }
 }
 
-/** ป้ายวันที่ไทยแบบสั้น เช่น '2026-07-07' => '7 ก.ค. 2569' */
+/** ป้ายวันที่ เช่น '2026-07-07' => '7 ก.ค. 2569' หรือ '7 Jul 2026' */
 export function dateLabel(dateStr: string): string {
   const [y, m, d] = dateStr.split('-').map(Number)
-  return `${d} ${THAI_MONTHS_SHORT[m - 1]} ${y + 543}`
+  const isEn = localStorage.getItem('locale') === 'en'
+  if (isEn) {
+    return `${d} ${ENGLISH_MONTHS_SHORT[m - 1]} ${y}`
+  } else {
+    return `${d} ${THAI_MONTHS_SHORT[m - 1]} ${y + 543}`
+  }
 }

@@ -54,12 +54,12 @@ export const useGroupsStore = defineStore('groups', () => {
     const g = data as Partial<Omit<Group, 'id'>>
     return {
       id,
-      name: g.name ?? '',
-      ownerUid: g.ownerUid ?? '',
-      memberUids: g.memberUids ?? [],
-      members: g.members ?? {},
-      invites: g.invites ?? [],
-      createdAt: g.createdAt ?? 0,
+      name: g.name || '',
+      ownerUid: g.ownerUid || '',
+      memberUids: g.memberUids || [],
+      members: g.members || {},
+      invites: g.invites || [],
+      createdAt: g.createdAt || 0,
     }
   }
 
@@ -217,6 +217,14 @@ export const useGroupsStore = defineStore('groups', () => {
     await deleteDoc(doc(db, 'groups', groupId, 'expenses', expenseId))
   }
 
+  async function updateExpense(
+    groupId: string,
+    expenseId: string,
+    expense: Omit<GroupExpense, 'id' | 'createdAt'>,
+  ) {
+    await updateDoc(doc(db, 'groups', groupId, 'expenses', expenseId), expense)
+  }
+
   return {
     groups,
     invitedGroups,
@@ -236,5 +244,6 @@ export const useGroupsStore = defineStore('groups', () => {
     deleteGroup,
     addExpense,
     removeExpense,
+    updateExpense,
   }
 })

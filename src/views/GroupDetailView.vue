@@ -7,11 +7,15 @@ import { memberBalances, settle } from '../lib/settlement'
 import { formatMoney } from '../lib/money'
 import { dateLabel, todayStr } from '../lib/dates'
 import { isValidEmail, normalizeEmail } from '../lib/email'
+import type { GroupExpense } from '../types'
+import { useI18n } from 'vue-i18n'
+import { ChevronLeft, Pencil, Trash2, Plus, X } from 'lucide-vue-next'
 
 const route = useRoute()
 const router = useRouter()
 const groupsStore = useGroupsStore()
 const authStore = useAuthStore()
+const { t } = useI18n()
 
 const groupId = computed(() => String(route.params.id))
 const group = computed(() =>
@@ -23,8 +27,11 @@ const isOwner = computed(() => group.value?.ownerUid === myUid.value)
 watch(groupId, (id) => groupsStore.subscribeExpenses(id), { immediate: true })
 
 function memberName(uid: string): string {
-  if (uid === myUid.value) return `${group.value?.members[uid]?.name ?? 'ฉัน'} (ฉัน)`
-  return group.value?.members[uid]?.name ?? 'อดีตสมาชิก'
+  if (uid === myUid.value) {
+    const meLabel = group.value?.members[uid]?.name || t('groupDetail.me')
+    return `${meLabel} (${t('groupDetail.me_label')})`
+  }
+  return group.value?.members[uid]?.name ?? t('groupDetail.former_member')
 }
 
 const totalSpent = computed(() =>
@@ -47,16 +54,16 @@ async function sendInvite() {
   inviteError.value = ''
   const email = normalizeEmail(inviteEmail.value)
   if (!isValidEmail(email)) {
-    inviteError.value = 'รูปแบบอีเมลไม่ถูกต้อง'
+    inviteError.value = t('groupDetail.invite_format_error')
     return
   }
   const memberEmails = Object.values(group.value?.members ?? {}).map((m) => m.email)
   if (memberEmails.includes(email)) {
-    inviteError.value = 'คนนี้อยู่ในกลุ่มแล้ว'
+    inviteError.value = t('groupDetail.invite_exist')
     return
   }
   if (group.value?.invites.includes(email)) {
-    inviteError.value = 'เชิญอีเมลนี้ไปแล้ว รอตอบรับอยู่'
+    inviteError.value = t('groupDetail.invite_pending')
     return
   }
   inviting.value = true
@@ -64,19 +71,19 @@ async function sendInvite() {
     await groupsStore.invite(groupId.value, email)
     inviteEmail.value = ''
   } catch {
-    inviteError.value = 'ส่งคำเชิญไม่สำเร็จ ลองใหม่อีกครั้ง'
+    inviteError.value = t('groupDetail.invite_error')
   } finally {
     inviting.value = false
   }
 }
 
 async function cancelInvite(email: string) {
-  if (confirm(`ยกเลิกคำเชิญ ${email}?`)) {
+  if (confirm(t('groupDetail.cancel_invite_confirm', { email }))) {
     await groupsStore.cancelInvite(groupId.value, email)
   }
 }
 
-// ฟอร์มเพิ่มค่าใช้จ่าย
+// ฟอร์มเพิ่ม/แก้ไขค่าใช้จ่าย
 const modalOpen = ref(false)
 const description = ref('')
 const amount = ref<number | null>(null)
@@ -85,6 +92,7 @@ const participants = ref<string[]>([])
 const date = ref(todayStr())
 const saving = ref(false)
 const errorMsg = ref('')
+const editingExpenseId = ref<string | null>(null)
 
 function openModal() {
   if (!group.value) return
@@ -94,6 +102,19 @@ function openModal() {
   participants.value = [...group.value.memberUids]
   date.value = todayStr()
   errorMsg.value = ''
+  editingExpenseId.value = null
+  modalOpen.value = true
+}
+
+function editExpense(e: GroupExpense) {
+  if (!group.value) return
+  description.value = e.description
+  amount.value = e.amount
+  paidBy.value = e.paidBy
+  participants.value = [...e.participants]
+  date.value = e.date
+  errorMsg.value = ''
+  editingExpenseId.value = e.id
   modalOpen.value = true
 }
 
@@ -106,130 +127,139 @@ function toggleParticipant(uid: string) {
 async function saveExpense() {
   errorMsg.value = ''
   if (!description.value.trim()) {
-    errorMsg.value = 'กรุณาใส่รายละเอียด'
+    errorMsg.value = t('groupDetail.expense_desc_error')
     return
   }
   if (!amount.value || amount.value <= 0) {
-    errorMsg.value = 'กรุณาใส่จำนวนเงินให้ถูกต้อง'
+    errorMsg.value = t('groupDetail.amount_error')
     return
   }
   if (participants.value.length === 0) {
-    errorMsg.value = 'เลือกคนร่วมหารอย่างน้อย 1 คน'
+    errorMsg.value = t('groupDetail.participant_error')
     return
   }
   saving.value = true
   try {
-    await groupsStore.addExpense(groupId.value, {
+    const expenseData = {
       description: description.value.trim(),
       amount: amount.value,
       paidBy: paidBy.value,
       participants: [...participants.value],
       date: date.value,
-    })
+    }
+    if (editingExpenseId.value) {
+      await groupsStore.updateExpense(groupId.value, editingExpenseId.value, expenseData)
+    } else {
+      await groupsStore.addExpense(groupId.value, expenseData)
+    }
     modalOpen.value = false
   } catch {
-    errorMsg.value = 'บันทึกไม่สำเร็จ ลองใหม่อีกครั้ง'
+    errorMsg.value = t('groups.create_error')
   } finally {
     saving.value = false
   }
 }
 
 async function removeExpense(id: string) {
-  if (confirm('ลบรายการนี้?')) await groupsStore.removeExpense(groupId.value, id)
+  if (confirm(t('groupDetail.delete_expense_confirm'))) {
+    await groupsStore.removeExpense(groupId.value, id)
+  }
 }
 
 async function leaveGroup() {
-  if (!confirm(`ออกจากกลุ่ม "${group.value?.name}"?`)) return
+  if (!confirm(t('groupDetail.leave_group_confirm'))) return
   await groupsStore.leaveGroup(groupId.value)
   router.push({ name: 'groups' })
 }
 
 async function deleteGroup() {
-  if (!confirm(`ลบกลุ่ม "${group.value?.name}" และรายการทั้งหมด?`)) return
+  if (!confirm(t('groupDetail.delete_group_confirm'))) return
   await groupsStore.deleteGroup(groupId.value)
   router.push({ name: 'groups' })
 }
 </script>
 
 <template>
-  <div v-if="groupsStore.loading" class="flex justify-center py-10">
+  <div v-if="groupsStore.loading" class="flex justify-center py-10 font-sans">
     <span class="loading loading-spinner loading-lg text-primary"></span>
   </div>
 
-  <div v-else-if="!group" class="flex flex-col items-center gap-3 py-10">
-    <p class="text-sm opacity-60">ไม่พบกลุ่มนี้ หรือคุณไม่ได้เป็นสมาชิกแล้ว</p>
-    <router-link :to="{ name: 'groups' }" class="btn btn-sm">กลับไปหน้ากลุ่ม</router-link>
+  <div v-else-if="!group" class="flex flex-col items-center gap-3 py-10 font-sans">
+    <p class="text-sm opacity-60">{{ t('groupDetail.no_group_error') }}</p>
+    <router-link :to="{ name: 'groups' }" class="btn btn-sm">{{ t('groupDetail.back_to_groups') }}</router-link>
   </div>
 
-  <div v-else class="flex flex-col gap-4">
+  <div v-else class="flex flex-col gap-4 font-sans">
     <div class="flex items-center gap-2">
       <button class="btn btn-circle btn-ghost btn-sm" @click="router.push({ name: 'groups' })">
-        ❮
+        <ChevronLeft class="w-5 h-5" />
       </button>
       <div class="min-w-0 flex-1">
         <h2 class="truncate text-lg font-bold">{{ group.name }}</h2>
         <p class="text-xs opacity-60">
-          รวมทั้งหมด {{ formatMoney(totalSpent) }} · {{ group.memberUids.length }} คน
+          {{ t('groupDetail.total_spent') }} {{ formatMoney(totalSpent) }} · {{ t('groups.members_badge', { count: group.memberUids.length }) }}
         </p>
       </div>
-      <button v-if="isOwner" class="btn btn-ghost btn-sm text-error" @click="deleteGroup">
-        ลบกลุ่ม
+      <button v-if="isOwner" class="btn btn-ghost btn-sm text-error font-sans" @click="deleteGroup">
+        {{ t('groupDetail.delete_group') }}
       </button>
-      <button v-else class="btn btn-ghost btn-sm text-error" @click="leaveGroup">
-        ออกจากกลุ่ม
+      <button v-else class="btn btn-ghost btn-sm text-error font-sans" @click="leaveGroup">
+        {{ t('groupDetail.leave_group') }}
       </button>
     </div>
 
     <!-- สมาชิก + เชิญเพิ่ม -->
     <div class="card bg-base-100 shadow">
       <div class="card-body p-4">
-        <h3 class="card-title text-base">สมาชิก</h3>
+        <h3 class="card-title text-base">{{ t('groupDetail.members_title') }}</h3>
         <div class="flex flex-wrap gap-2">
-          <span v-for="uid in group.memberUids" :key="uid" class="badge badge-ghost gap-1">
+          <span v-for="uid in group.memberUids" :key="uid" class="badge badge-ghost gap-1 font-sans">
             {{ memberName(uid) }}
           </span>
           <span
             v-for="email in group.invites"
             :key="email"
-            class="badge badge-outline gap-1 opacity-70"
+            class="badge badge-outline gap-1 opacity-70 font-sans"
           >
             ⏳ {{ email }}
-            <button class="ml-1" title="ยกเลิกคำเชิญ" @click="cancelInvite(email)">✕</button>
+            <button class="ml-1 flex items-center" :title="t('groupDetail.cancel_invite_confirm', { email })" @click="cancelInvite(email)">
+              <X class="w-3 h-3 text-error" />
+            </button>
           </span>
         </div>
         <form class="mt-2 flex gap-2" @submit.prevent="sendInvite">
           <input
             v-model="inviteEmail"
             type="email"
-            placeholder="เชิญเพื่อนด้วยอีเมล"
-            class="input input-bordered input-sm flex-1"
+            :placeholder="t('groupDetail.invite_placeholder')"
+            class="input input-bordered input-sm flex-1 font-sans"
           />
-          <button type="submit" class="btn btn-primary btn-sm" :disabled="inviting">
+          <button type="submit" class="btn btn-primary btn-sm font-sans" :disabled="inviting">
             <span v-if="inviting" class="loading loading-spinner loading-xs"></span>
-            เชิญ
+            {{ t('groupDetail.invite_btn') }}
           </button>
         </form>
-        <p v-if="inviteError" class="text-xs text-error">{{ inviteError }}</p>
-        <p class="text-xs opacity-50">
-          เพื่อนต้องสมัครใช้แอปด้วยอีเมลนี้ แล้วจะเห็นคำเชิญในหน้า "หารกัน"
+        <p v-if="inviteError" class="text-xs text-error font-sans">{{ inviteError }}</p>
+        <p class="text-xs opacity-50 font-sans">
+          {{ t('groupDetail.invite_info') }}
         </p>
       </div>
     </div>
 
     <div class="card bg-base-100 shadow">
       <div class="card-body p-4">
-        <h3 class="card-title text-base">💰 ใครต้องจ่ายใคร</h3>
-        <p v-if="!transfers.length" class="py-2 text-center text-sm opacity-60">
-          {{ groupsStore.expenses.length ? 'เคลียร์กันหมดแล้ว 🎉' : 'ยังไม่มีค่าใช้จ่าย' }}
+        <h3 class="card-title text-base font-sans">{{ t('groupDetail.who_owes_whom') }}</h3>
+        <p v-if="!transfers.length" class="py-2 text-center text-sm opacity-60 font-sans">
+          {{ groupsStore.expenses.length ? t('groupDetail.settle_all') : t('groupDetail.no_expenses_settle') }}
         </p>
         <ul v-else class="flex flex-col gap-2">
           <li
             v-for="(t, i) in transfers"
             :key="i"
-            class="flex items-center gap-2 rounded-lg bg-base-200 px-3 py-2 text-sm"
+            class="flex items-center gap-2 rounded-lg bg-base-200 px-3 py-2 text-sm font-sans"
           >
             <span class="font-semibold">{{ memberName(t.from) }}</span>
-            <span class="opacity-60">จ่ายให้</span>
+            <span class="opacity-60">{{ $t('groupDetail.paid_to') }}</span>
             <span class="font-semibold">{{ memberName(t.to) }}</span>
             <span class="ml-auto font-bold text-primary">{{ formatMoney(t.amount) }}</span>
           </li>
@@ -239,12 +269,12 @@ async function deleteGroup() {
 
     <div class="card bg-base-100 shadow">
       <div class="card-body p-4">
-        <h3 class="card-title text-base">ยอดสุทธิรายคน</h3>
+        <h3 class="card-title text-base font-sans">{{ t('groupDetail.net_balances') }}</h3>
         <ul class="divide-y divide-base-200">
           <li
             v-for="uid in group.memberUids"
             :key="uid"
-            class="flex items-center justify-between py-2 text-sm"
+            class="flex items-center justify-between py-2 text-sm font-sans"
           >
             <span>{{ memberName(uid) }}</span>
             <span
@@ -261,15 +291,18 @@ async function deleteGroup() {
             </span>
           </li>
         </ul>
-        <p class="text-xs opacity-50">+ คือมีคนติดเงินอยู่ / − คือติดเงินคนอื่น</p>
+        <p class="text-xs opacity-50 font-sans">{{ t('groupDetail.net_balances_desc') }}</p>
       </div>
     </div>
 
     <div class="card bg-base-100 shadow">
       <div class="card-body p-4">
         <div class="flex items-center justify-between">
-          <h3 class="card-title text-base">รายการค่าใช้จ่าย</h3>
-          <button class="btn btn-primary btn-sm" @click="openModal">+ เพิ่ม</button>
+          <h3 class="card-title text-base font-sans">{{ t('groupDetail.expenses_list') }}</h3>
+          <button class="btn btn-primary btn-sm flex items-center gap-1 font-sans" @click="openModal">
+            <Plus class="w-4 h-4" />
+            {{ t('groupDetail.add_expense') }}
+          </button>
         </div>
 
         <div v-if="groupsStore.expensesLoading" class="flex justify-center py-6">
@@ -277,26 +310,29 @@ async function deleteGroup() {
         </div>
         <p
           v-else-if="!groupsStore.expenses.length"
-          class="py-4 text-center text-sm opacity-60"
+          class="py-4 text-center text-sm opacity-60 font-sans"
         >
-          ยังไม่มีรายการ
+          {{ t('groupDetail.no_expenses') }}
         </p>
         <ul v-else class="divide-y divide-base-200">
           <li
             v-for="e in groupsStore.expenses"
             :key="e.id"
-            class="flex items-center gap-3 py-2"
+            class="flex items-center gap-3 py-2 font-sans"
           >
             <div class="min-w-0 flex-1">
               <p class="truncate text-sm font-medium">{{ e.description }}</p>
               <p class="text-xs opacity-60">
-                {{ memberName(e.paidBy) }} จ่าย · หาร {{ e.participants.length }} คน ·
+                {{ t('groupDetail.paid_by_label') }} {{ memberName(e.paidBy) }} · {{ t('groupDetail.split_for', { count: e.participants.length }) }} ·
                 {{ dateLabel(e.date) }}
               </p>
             </div>
-            <span class="text-sm font-semibold">{{ formatMoney(e.amount) }}</span>
-            <button class="btn btn-circle btn-ghost btn-xs" @click="removeExpense(e.id)">
-              ✕
+            <span class="text-sm font-semibold mr-1">{{ formatMoney(e.amount) }}</span>
+            <button class="btn btn-circle btn-ghost btn-xs text-info" :title="$t('transactions.edit_transaction')" @click="editExpense(e)">
+              <Pencil class="w-3.5 h-3.5" />
+            </button>
+            <button class="btn btn-circle btn-ghost btn-xs text-error" :title="$t('transactions.delete_confirm')" @click="removeExpense(e.id)">
+              <Trash2 class="w-3.5 h-3.5" />
             </button>
           </li>
         </ul>
@@ -304,22 +340,24 @@ async function deleteGroup() {
     </div>
 
     <dialog class="modal modal-bottom sm:modal-middle" :open="modalOpen">
-      <div class="modal-box">
-        <h3 class="mb-4 text-lg font-bold">เพิ่มค่าใช้จ่าย</h3>
+      <div class="modal-box font-sans">
+        <h3 class="mb-4 text-lg font-bold">
+          {{ editingExpenseId ? t('groupDetail.edit_expense') : t('groupDetail.add_expense') }}
+        </h3>
 
         <div class="flex flex-col gap-3">
           <label class="form-control">
-            <span class="label-text mb-1">รายละเอียด</span>
+            <span class="label-text mb-1">{{ t('groupDetail.expense_desc') }}</span>
             <input
               v-model="description"
               type="text"
-              placeholder="เช่น ค่าที่พักคืนแรก"
-              class="input input-bordered w-full"
+              :placeholder="t('groupDetail.expense_desc_placeholder')"
+              class="input input-bordered w-full font-sans"
             />
           </label>
 
           <label class="form-control">
-            <span class="label-text mb-1">จำนวนเงิน (บาท)</span>
+            <span class="label-text mb-1">{{ t('groupDetail.amount') }}</span>
             <input
               v-model.number="amount"
               type="number"
@@ -327,13 +365,13 @@ async function deleteGroup() {
               min="0"
               step="0.01"
               placeholder="0.00"
-              class="input input-bordered w-full text-lg"
+              class="input input-bordered w-full text-lg font-sans"
             />
           </label>
 
           <label class="form-control">
-            <span class="label-text mb-1">คนที่จ่ายไปก่อน</span>
-            <select v-model="paidBy" class="select select-bordered w-full">
+            <span class="label-text mb-1">{{ t('groupDetail.paid_by') }}</span>
+            <select v-model="paidBy" class="select select-bordered w-full font-sans">
               <option v-for="uid in group.memberUids" :key="uid" :value="uid">
                 {{ memberName(uid) }}
               </option>
@@ -341,12 +379,12 @@ async function deleteGroup() {
           </label>
 
           <div>
-            <span class="label-text mb-1 block">คนร่วมหาร</span>
+            <span class="label-text mb-1 block">{{ t('groupDetail.participants') }}</span>
             <div class="flex flex-wrap gap-2">
               <button
                 v-for="uid in group.memberUids"
                 :key="uid"
-                class="btn btn-sm"
+                class="btn btn-sm font-sans"
                 :class="participants.includes(uid) ? 'btn-primary' : 'btn-ghost bg-base-200'"
                 @click="toggleParticipant(uid)"
               >
@@ -356,18 +394,18 @@ async function deleteGroup() {
           </div>
 
           <label class="form-control">
-            <span class="label-text mb-1">วันที่</span>
-            <input v-model="date" type="date" class="input input-bordered w-full" />
+            <span class="label-text mb-1 font-sans">{{ t('groupDetail.date') }}</span>
+            <input v-model="date" type="date" class="input input-bordered w-full font-sans" />
           </label>
 
-          <p v-if="errorMsg" class="text-sm text-error">{{ errorMsg }}</p>
+          <p v-if="errorMsg" class="text-sm text-error font-sans">{{ errorMsg }}</p>
         </div>
 
         <div class="modal-action">
-          <button class="btn btn-ghost" @click="modalOpen = false">ยกเลิก</button>
-          <button class="btn btn-primary" :disabled="saving" @click="saveExpense">
-            <span v-if="saving" class="loading loading-spinner loading-sm"></span>
-            บันทึก
+          <button class="btn btn-ghost font-sans" @click="modalOpen = false">{{ t('groupDetail.cancel') }}</button>
+          <button class="btn btn-primary font-sans" :disabled="saving" @click="saveExpense">
+            <span v-if="saving" class="loading loading-spinner loading-sm font-sans"></span>
+            {{ t('groupDetail.save') }}
           </button>
         </div>
       </div>

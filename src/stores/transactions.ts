@@ -8,6 +8,7 @@ import {
   onSnapshot,
   orderBy,
   query,
+  updateDoc,
   type Unsubscribe,
 } from 'firebase/firestore'
 import { db } from '../firebase'
@@ -83,5 +84,17 @@ export const useTransactionsStore = defineStore('transactions', () => {
     await deleteDoc(doc(db, 'users', currentUid, 'transactions', id))
   }
 
-  return { items, loading, error, subscribe, stop, add, remove }
+  async function update(id: string, tx: Partial<NewTransaction>) {
+    if (!currentUid) throw new Error('ยังไม่ได้ login')
+    const { imageData, time, ...rest } = tx
+    const updateData: Record<string, any> = { ...rest }
+    
+    // บันทึกค่าว่างหากถูกลบออก หรือมีค่าหากระบุ
+    updateData.time = time || null
+    updateData.imageData = imageData || null
+
+    await updateDoc(doc(db, 'users', currentUid, 'transactions', id), updateData)
+  }
+
+  return { items, loading, error, subscribe, stop, add, remove, update }
 })

@@ -4,40 +4,82 @@ import { useTransactionsStore, type NewTransaction } from '../stores/transaction
 import { groupByDate } from '../lib/summary'
 import { dateLabel } from '../lib/dates'
 import { formatMoney } from '../lib/money'
-import { categoryById } from '../lib/categories'
+import { categoryById, CATEGORIES } from '../lib/categories'
+import type { Transaction } from '../types'
+import { useI18n } from 'vue-i18n'
+import { Pencil, Trash2, Plus, Search } from 'lucide-vue-next'
 import TransactionModal from '../components/TransactionModal.vue'
+import CategoryIcon from '../components/CategoryIcon.vue'
 
 const store = useTransactionsStore()
 const modalOpen = ref(false)
 const filter = ref<'all' | 'income' | 'expense'>('all')
 const viewImage = ref('')
+const { t } = useI18n()
 
-const filtered = computed(() =>
-  filter.value === 'all'
-    ? store.items
-    : store.items.filter((t) => t.type === filter.value),
-)
+const searchQuery = ref('')
+const selectedCategory = ref('all')
+const editingTransaction = ref<Transaction | null>(null)
+
+const filtered = computed(() => {
+  let items = store.items
+  
+  if (filter.value !== 'all') {
+    items = items.filter((t) => t.type === filter.value)
+  }
+  
+  if (selectedCategory.value !== 'all') {
+    items = items.filter((t) => t.category === selectedCategory.value)
+  }
+  
+  if (searchQuery.value.trim()) {
+    const q = searchQuery.value.toLowerCase().trim()
+    items = items.filter((t) => {
+      const noteMatch = t.note?.toLowerCase().includes(q)
+      const cat = categoryById(t.category)
+      const catMatch = cat.label.toLowerCase().includes(q)
+      return noteMatch || catMatch
+    })
+  }
+  
+  return items
+})
+
 const grouped = computed(() => groupByDate(filtered.value))
 
 async function save(tx: NewTransaction) {
-  await store.add(tx)
+  if (editingTransaction.value) {
+    await store.update(editingTransaction.value.id, tx)
+  } else {
+    await store.add(tx)
+  }
 }
 
 async function remove(id: string) {
   if (confirm('ลบรายการนี้?')) await store.remove(id)
 }
+
+function edit(t: Transaction) {
+  editingTransaction.value = t
+  modalOpen.value = true
+}
+
+function closeModal() {
+  modalOpen.value = false
+  editingTransaction.value = null
+}
 </script>
 
 <template>
-  <div class="flex flex-col gap-4">
+  <div class="flex flex-col gap-4 font-sans">
     <div class="flex items-center justify-between">
-      <h2 class="text-lg font-bold">รายการทั้งหมด</h2>
+      <h2 class="text-lg font-bold">{{ t('transactions.title') }}</h2>
       <div class="join">
         <button
           v-for="f in [
-            { value: 'all', label: 'ทั้งหมด' },
-            { value: 'income', label: 'รับ' },
-            { value: 'expense', label: 'จ่าย' },
+            { value: 'all', label: t('transactions.filter_all') },
+            { value: 'income', label: t('transactions.filter_income') },
+            { value: 'expense', label: t('transactions.filter_expense') },
           ] as const"
           :key="f.value"
           class="btn join-item btn-sm"
@@ -49,8 +91,29 @@ async function remove(id: string) {
       </div>
     </div>
 
+    <!-- ค้นหาและกรองข้อมูล -->
+    <div class="card bg-base-100 shadow-sm">
+      <div class="card-body p-4 flex flex-col gap-3 md:flex-row md:items-center">
+        <label class="input input-bordered input-sm flex flex-1 items-center gap-2">
+          <Search class="w-4 h-4 opacity-50" />
+          <input
+            v-model="searchQuery"
+            type="text"
+            :placeholder="t('transactions.search_placeholder')"
+            class="grow font-sans"
+          />
+        </label>
+        <select v-model="selectedCategory" class="select select-bordered select-sm w-full md:w-48 font-sans">
+          <option value="all">{{ t('transactions.select_category') }}</option>
+          <option v-for="c in CATEGORIES" :key="c.id" :value="c.id">
+            {{ $t(c.label) }}
+          </option>
+        </select>
+      </div>
+    </div>
+
     <div v-if="store.error" class="alert alert-error text-sm">
-      โหลดข้อมูลไม่สำเร็จ: {{ store.error }}
+      {{ t('transactions.generic_error') || 'Failed to load data:' }} {{ store.error }}
     </div>
 
     <div v-if="store.loading" class="flex justify-center py-10">
@@ -58,7 +121,7 @@ async function remove(id: string) {
     </div>
 
     <p v-else-if="!grouped.length" class="py-10 text-center text-sm opacity-60">
-      ยังไม่มีรายการ กดปุ่ม + เพื่อเพิ่มรายการแรก
+      {{ t('transactions.no_transactions_found') }}
     </p>
 
     <div v-for="group in grouped" v-else :key="group.date" class="card bg-base-100 shadow-sm">
@@ -66,19 +129,21 @@ async function remove(id: string) {
         <h3 class="text-sm font-semibold opacity-70">{{ dateLabel(group.date) }}</h3>
         <ul class="divide-y divide-base-200">
           <li v-for="t in group.items" :key="t.id" class="flex items-center gap-3 py-2">
-            <span class="text-xl">{{ categoryById(t.category).icon }}</span>
+            <span class="flex items-center justify-center w-8 h-8 rounded-full bg-base-200 text-primary">
+              <CategoryIcon :name="categoryById(t.category).icon" size="18" />
+            </span>
             <div class="min-w-0 flex-1">
               <p class="truncate text-sm font-medium">
-                {{ t.note || categoryById(t.category).label }}
+                {{ t.note || $t(categoryById(t.category).label) }}
               </p>
               <p class="text-xs opacity-60">
-                {{ categoryById(t.category).label }}<template v-if="t.time"> · {{ t.time }} น.</template>
+                {{ $t(categoryById(t.category).label) }}<template v-if="t.time"> · {{ t.time }}<template v-if="$i18n.locale === 'th'"> น.</template></template>
               </p>
             </div>
             <button
               v-if="t.imageData"
-              class="shrink-0"
-              title="ดูรูปสลิป"
+              class="shrink-0 mr-1"
+              :title="$t('transactions.image_upload')"
               @click="viewImage = t.imageData"
             >
               <img
@@ -88,25 +153,35 @@ async function remove(id: string) {
               />
             </button>
             <span
-              class="text-sm font-semibold"
+              class="text-sm font-semibold mr-1"
               :class="t.type === 'income' ? 'text-success' : 'text-error'"
             >
               {{ t.type === 'income' ? '+' : '-' }}{{ formatMoney(t.amount) }}
             </span>
-            <button class="btn btn-circle btn-ghost btn-xs" @click="remove(t.id)">✕</button>
+            <button class="btn btn-circle btn-ghost btn-xs text-info" :title="$t('transactions.edit_transaction')" @click="edit(t)">
+              <Pencil class="w-3.5 h-3.5" />
+            </button>
+            <button class="btn btn-circle btn-ghost btn-xs text-error" :title="$t('transactions.delete_confirm')" @click="remove(t.id)">
+              <Trash2 class="w-3.5 h-3.5" />
+            </button>
           </li>
         </ul>
       </div>
     </div>
 
     <button
-      class="btn btn-circle btn-primary fixed right-5 bottom-20 z-20 h-14 w-14 text-2xl shadow-lg"
-      @click="modalOpen = true"
+      class="btn btn-circle btn-primary fixed right-5 bottom-20 z-20 h-14 w-14 text-2xl shadow-lg animate-bounce flex items-center justify-center"
+      @click="editingTransaction = null; modalOpen = true"
     >
-      +
+      <Plus class="w-6 h-6 text-white" />
     </button>
 
-    <TransactionModal :open="modalOpen" @close="modalOpen = false" @save="save" />
+    <TransactionModal
+      :open="modalOpen"
+      :transaction="editingTransaction"
+      @close="closeModal"
+      @save="save"
+    />
 
     <dialog class="modal" :open="!!viewImage" @click="viewImage = ''">
       <div class="modal-box max-w-lg p-2">

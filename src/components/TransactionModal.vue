@@ -4,10 +4,15 @@ import { categoriesOf } from '../lib/categories'
 import { nowTimeStr, todayStr } from '../lib/dates'
 import { fileToCompressedDataUrl } from '../lib/image'
 import { scanSlip } from '../services/slipScanner'
-import type { TransactionType } from '../types'
+import type { Transaction, TransactionType } from '../types'
 import type { NewTransaction } from '../stores/transactions'
+import { useI18n } from 'vue-i18n'
+import { Camera, X } from 'lucide-vue-next'
 
-const props = defineProps<{ open: boolean }>()
+const props = defineProps<{
+  open: boolean
+  transaction?: Transaction | null
+}>()
 const emit = defineEmits<{
   close: []
   save: [tx: NewTransaction]
@@ -25,6 +30,7 @@ const scanning = ref(false)
 const scanMessage = ref('')
 const errorMsg = ref('')
 const fileInput = ref<HTMLInputElement | null>(null)
+const { t } = useI18n()
 
 const categories = computed(() => categoriesOf(type.value))
 
@@ -36,15 +42,27 @@ watch(
   () => props.open,
   (open) => {
     if (open) {
-      type.value = 'expense'
-      amount.value = null
-      category.value = categoriesOf('expense')[0].id
-      note.value = ''
-      date.value = todayStr()
-      time.value = nowTimeStr()
-      imageData.value = ''
-      scanMessage.value = ''
-      errorMsg.value = ''
+      if (props.transaction) {
+        type.value = props.transaction.type
+        amount.value = props.transaction.amount
+        category.value = props.transaction.category
+        note.value = props.transaction.note
+        date.value = props.transaction.date
+        time.value = props.transaction.time || ''
+        imageData.value = props.transaction.imageData || ''
+        scanMessage.value = props.transaction.imageData ? t('transactions.remove_image') || 'แนบรูปแล้ว' : ''
+        errorMsg.value = ''
+      } else {
+        type.value = 'expense'
+        amount.value = null
+        category.value = categoriesOf('expense')[0].id
+        note.value = ''
+        date.value = todayStr()
+        time.value = nowTimeStr()
+        imageData.value = ''
+        scanMessage.value = ''
+        errorMsg.value = ''
+      }
     }
   },
 )
@@ -61,7 +79,7 @@ async function onFileSelected(event: Event) {
     imageData.value = await fileToCompressedDataUrl(file)
   } catch {
     scanning.value = false
-    errorMsg.value = 'อ่านไฟล์รูปไม่สำเร็จ'
+    errorMsg.value = t('transactions.file_error')
     return
   }
 
@@ -75,10 +93,10 @@ async function onFileSelected(event: Event) {
     if (slip.note) note.value = slip.note
     if (slip.category) category.value = slip.category
     scanMessage.value = slip.amount
-      ? '✅ อ่านข้อมูลจากสลิปแล้ว เช็คความถูกต้องก่อนบันทึก'
-      : 'อ่านยอดเงินจากรูปไม่ได้ กรอกเองได้เลย (รูปยังแนบอยู่)'
+      ? t('transactions.scan_success')
+      : t('transactions.scan_fail')
   } catch {
-    scanMessage.value = 'สแกนไม่สำเร็จ กรอกข้อมูลเองได้เลย (รูปยังแนบอยู่)'
+    scanMessage.value = t('transactions.scan_fail')
   } finally {
     scanning.value = false
   }
@@ -92,7 +110,7 @@ function removeImage() {
 async function save() {
   errorMsg.value = ''
   if (!amount.value || amount.value <= 0) {
-    errorMsg.value = 'กรุณาใส่จำนวนเงินให้ถูกต้อง'
+    errorMsg.value = t('groupDetail.amount_error') || 'กรุณาใส่จำนวนเงินให้ถูกต้อง'
     return
   }
   saving.value = true
@@ -115,8 +133,10 @@ async function save() {
 
 <template>
   <dialog class="modal modal-bottom sm:modal-middle" :open="open">
-    <div class="modal-box">
-      <h3 class="mb-4 text-lg font-bold">เพิ่มรายการ</h3>
+    <div class="modal-box font-sans">
+      <h3 class="mb-4 text-lg font-bold">
+        {{ transaction ? t('transactions.edit_transaction') : t('transactions.add_transaction') }}
+      </h3>
 
       <input
         ref="fileInput"
@@ -129,11 +149,12 @@ async function save() {
 
       <div v-if="!imageData" class="mb-4">
         <button
-          class="btn btn-outline btn-primary w-full"
+          class="btn btn-outline btn-primary w-full flex items-center justify-center gap-2 font-sans"
           :disabled="scanning"
           @click="fileInput?.click()"
         >
-          📷 ถ่ายรูป / แนบสลิป ให้กรอกอัตโนมัติ
+          <Camera class="w-4 h-4" />
+          {{ t('transactions.image_upload') }}
         </button>
       </div>
       <div v-else class="mb-4 flex items-center gap-3 rounded-lg bg-base-200 p-2">
@@ -141,35 +162,35 @@ async function save() {
         <div class="min-w-0 flex-1 text-sm">
           <span v-if="scanning" class="flex items-center gap-2">
             <span class="loading loading-spinner loading-sm"></span>
-            กำลังอ่านข้อมูลจากสลิป...
+            {{ t('transactions.scanning') }}
           </span>
-          <span v-else>{{ scanMessage || 'แนบรูปแล้ว' }}</span>
+          <span v-else>{{ scanMessage || t('transactions.remove_image') }}</span>
         </div>
-        <button class="btn btn-circle btn-ghost btn-xs" :disabled="scanning" @click="removeImage">
-          ✕
+        <button class="btn btn-circle btn-ghost btn-xs flex items-center justify-center" :disabled="scanning" @click="removeImage">
+          <X class="w-4 h-4 text-error" />
         </button>
       </div>
 
       <div class="join mb-4 w-full">
         <button
-          class="btn join-item flex-1"
+          class="btn join-item flex-1 font-sans"
           :class="type === 'expense' ? 'btn-error text-white' : 'btn-ghost bg-base-200'"
           @click="type = 'expense'"
         >
-          รายจ่าย
+          {{ t('transactions.filter_expense') }}
         </button>
         <button
-          class="btn join-item flex-1"
+          class="btn join-item flex-1 font-sans"
           :class="type === 'income' ? 'btn-success text-white' : 'btn-ghost bg-base-200'"
           @click="type = 'income'"
         >
-          รายรับ
+          {{ t('transactions.filter_income') }}
         </button>
       </div>
 
       <div class="flex flex-col gap-3">
         <label class="form-control">
-          <span class="label-text mb-1">จำนวนเงิน (บาท)</span>
+          <span class="label-text mb-1 font-sans">{{ t('transactions.amount') }}</span>
           <input
             v-model.number="amount"
             type="number"
@@ -177,48 +198,48 @@ async function save() {
             min="0"
             step="0.01"
             placeholder="0.00"
-            class="input input-bordered w-full text-lg"
+            class="input input-bordered w-full text-lg font-sans"
           />
         </label>
 
         <label class="form-control">
-          <span class="label-text mb-1">หมวดหมู่</span>
-          <select v-model="category" class="select select-bordered w-full">
+          <span class="label-text mb-1 font-sans">{{ t('transactions.category') }}</span>
+          <select v-model="category" class="select select-bordered w-full font-sans">
             <option v-for="c in categories" :key="c.id" :value="c.id">
-              {{ c.icon }} {{ c.label }}
+              {{ $t(c.label) }}
             </option>
           </select>
         </label>
 
         <div class="grid grid-cols-2 gap-3">
           <label class="form-control">
-            <span class="label-text mb-1">วันที่</span>
-            <input v-model="date" type="date" class="input input-bordered w-full" />
+            <span class="label-text mb-1 font-sans">{{ t('transactions.date') }}</span>
+            <input v-model="date" type="date" class="input input-bordered w-full font-sans" />
           </label>
           <label class="form-control">
-            <span class="label-text mb-1">เวลา</span>
-            <input v-model="time" type="time" class="input input-bordered w-full" />
+            <span class="label-text mb-1 font-sans">{{ t('transactions.time') }}</span>
+            <input v-model="time" type="time" class="input input-bordered w-full font-sans" />
           </label>
         </div>
 
         <label class="form-control">
-          <span class="label-text mb-1">บันทึกช่วยจำ (ไม่บังคับ)</span>
+          <span class="label-text mb-1 font-sans">{{ t('transactions.note') }}</span>
           <input
             v-model="note"
             type="text"
-            placeholder="เช่น ข้าวมันไก่"
-            class="input input-bordered w-full"
+            :placeholder="t('transactions.note_placeholder')"
+            class="input input-bordered w-full font-sans"
           />
         </label>
 
-        <p v-if="errorMsg" class="text-sm text-error">{{ errorMsg }}</p>
+        <p v-if="errorMsg" class="text-sm text-error font-sans">{{ errorMsg }}</p>
       </div>
 
       <div class="modal-action">
-        <button class="btn btn-ghost" @click="emit('close')">ยกเลิก</button>
-        <button class="btn btn-primary" :disabled="saving || scanning" @click="save">
+        <button class="btn btn-ghost font-sans" @click="emit('close')">{{ t('transactions.cancel') }}</button>
+        <button class="btn btn-primary font-sans" :disabled="saving || scanning" @click="save">
           <span v-if="saving" class="loading loading-spinner loading-sm"></span>
-          บันทึก
+          {{ t('transactions.save') }}
         </button>
       </div>
     </div>

@@ -2,10 +2,12 @@
 import { ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { useAuthStore } from '../stores/auth'
+import { useI18n } from 'vue-i18n'
 
 const router = useRouter()
 const route = useRoute()
 const authStore = useAuthStore()
+const { t } = useI18n()
 
 const mode = ref<'login' | 'register'>('login')
 const name = ref('')
@@ -14,19 +16,19 @@ const password = ref('')
 const busy = ref(false)
 const errorMsg = ref('')
 
-const ERROR_MESSAGES: Record<string, string> = {
-  'auth/invalid-credential': 'อีเมลหรือรหัสผ่านไม่ถูกต้อง',
-  'auth/user-not-found': 'ไม่พบบัญชีนี้',
-  'auth/wrong-password': 'รหัสผ่านไม่ถูกต้อง',
-  'auth/email-already-in-use': 'อีเมลนี้ถูกใช้แล้ว',
-  'auth/weak-password': 'รหัสผ่านสั้นเกินไป (อย่างน้อย 6 ตัวอักษร)',
-  'auth/invalid-email': 'รูปแบบอีเมลไม่ถูกต้อง',
-  'auth/popup-closed-by-user': 'ปิดหน้าต่าง login ก่อนเสร็จ',
+const ERROR_KEYS: Record<string, string> = {
+  'auth/invalid-credential': 'login.errors.invalid_credential',
+  'auth/user-not-found': 'login.errors.user_not_found',
+  'auth/wrong-password': 'login.errors.wrong_password',
+  'auth/email-already-in-use': 'login.errors.email_already_in_use',
+  'auth/weak-password': 'login.errors.weak_password',
+  'auth/invalid-email': 'login.errors.invalid_email',
+  'auth/popup-closed-by-user': 'login.errors.popup_closed',
 }
 
 function toErrorMessage(err: unknown): string {
   const code = (err as { code?: string })?.code ?? ''
-  return ERROR_MESSAGES[code] ?? 'เกิดข้อผิดพลาด ลองใหม่อีกครั้ง'
+  return t(ERROR_KEYS[code] ?? 'login.errors.generic')
 }
 
 function goNext() {
@@ -66,12 +68,12 @@ async function google() {
 </script>
 
 <template>
-  <div class="flex min-h-dvh items-center justify-center bg-base-200 p-4">
+  <div class="flex min-h-dvh items-center justify-center bg-base-200 p-4 font-sans">
     <div class="card w-full max-w-sm bg-base-100 shadow-xl">
       <div class="card-body">
-        <h1 class="mb-2 text-center text-2xl font-bold text-primary">💸 My Money</h1>
+        <h1 class="mb-2 text-center text-2xl font-bold text-primary">{{ $t('login.title') }}</h1>
         <p class="mb-4 text-center text-sm opacity-70">
-          บันทึกรายรับรายจ่าย และหารค่าใช้จ่ายกับเพื่อน
+          {{ $t('login.desc') }}
         </p>
 
         <form class="flex flex-col gap-3" @submit.prevent="submit">
@@ -79,14 +81,14 @@ async function google() {
             v-if="mode === 'register'"
             v-model="name"
             type="text"
-            placeholder="ชื่อที่ใช้แสดง"
+            :placeholder="$t('login.name')"
             class="input input-bordered w-full"
           />
           <input
             v-model="email"
             type="email"
             required
-            placeholder="อีเมล"
+            :placeholder="$t('login.email')"
             class="input input-bordered w-full"
           />
           <input
@@ -94,7 +96,7 @@ async function google() {
             type="password"
             required
             minlength="6"
-            placeholder="รหัสผ่าน"
+            :placeholder="$t('login.password')"
             class="input input-bordered w-full"
           />
 
@@ -102,11 +104,11 @@ async function google() {
 
           <button type="submit" class="btn btn-primary w-full" :disabled="busy">
             <span v-if="busy" class="loading loading-spinner loading-sm"></span>
-            {{ mode === 'login' ? 'เข้าสู่ระบบ' : 'สมัครสมาชิก' }}
+            {{ mode === 'login' ? $t('login.login') : $t('login.register') }}
           </button>
         </form>
 
-        <div class="divider text-xs">หรือ</div>
+        <div class="divider text-xs">{{ $t('login.google').includes('Google') ? 'OR' : 'หรือ' }}</div>
 
         <button class="btn btn-outline w-full" :disabled="busy" @click="google">
           <svg class="h-4 w-4" viewBox="0 0 24 24">
@@ -115,14 +117,14 @@ async function google() {
             <path fill="#FBBC05" d="M5.84 14.1a6.6 6.6 0 0 1 0-4.2V7.06H2.18a11 11 0 0 0 0 9.88l3.66-2.84Z" />
             <path fill="#EA4335" d="M12 5.38c1.62 0 3.06.56 4.21 1.64l3.15-3.15A11 11 0 0 0 2.18 7.06l3.66 2.84c.87-2.6 3.3-4.52 6.16-4.52Z" />
           </svg>
-          เข้าสู่ระบบด้วย Google
+          {{ $t('login.google') }}
         </button>
 
         <button
-          class="btn btn-link btn-sm mt-2 no-underline"
+          class="btn btn-link btn-sm mt-2 no-underline text-xs"
           @click="mode = mode === 'login' ? 'register' : 'login'; errorMsg = ''"
         >
-          {{ mode === 'login' ? 'ยังไม่มีบัญชี? สมัครสมาชิก' : 'มีบัญชีแล้ว? เข้าสู่ระบบ' }}
+          {{ mode === 'login' ? $t('login.switch_to_register') : $t('login.switch_to_login') }}
         </button>
       </div>
     </div>

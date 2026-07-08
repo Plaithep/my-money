@@ -1,4 +1,10 @@
+@import url('https://fonts.googleapis.com/css2?family=Outfit:wght@300;400;500;600;700&family=Noto+Sans+Thai:wght@300;400;500;600;700&display=swap');
 @import "tailwindcss";
+
 @plugin "daisyui" {
   themes: emerald --default, dark --prefersdark;
+}
+
+html, body, button, input, select, textarea, .font-sans {
+  font-family: 'Outfit', 'Noto Sans Thai', sans-serif !important;
 }

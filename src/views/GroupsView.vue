@@ -4,9 +4,12 @@ import { useRouter } from 'vue-router'
 import { useGroupsStore } from '../stores/groups'
 import { isValidEmail } from '../lib/email'
 import type { Group } from '../types'
+import { useI18n } from 'vue-i18n'
+import { Users, Plus, X, Mail } from 'lucide-vue-next'
 
 const router = useRouter()
 const groupsStore = useGroupsStore()
+const { t } = useI18n()
 
 const modalOpen = ref(false)
 const groupName = ref('')
@@ -33,13 +36,13 @@ function removeEmailField(index: number) {
 async function create() {
   errorMsg.value = ''
   if (!groupName.value.trim()) {
-    errorMsg.value = 'กรุณาตั้งชื่อกลุ่ม'
+    errorMsg.value = t('groups.name_error')
     return
   }
   const emails = inviteEmails.value.map((e) => e.trim()).filter(Boolean)
   const invalid = emails.find((e) => !isValidEmail(e))
   if (invalid) {
-    errorMsg.value = `รูปแบบอีเมลไม่ถูกต้อง: ${invalid}`
+    errorMsg.value = `${t('groupDetail.invite_format_error')}: ${invalid}`
     return
   }
   creating.value = true
@@ -48,7 +51,7 @@ async function create() {
     modalOpen.value = false
     router.push({ name: 'group-detail', params: { id } })
   } catch {
-    errorMsg.value = 'สร้างกลุ่มไม่สำเร็จ ลองใหม่อีกครั้ง'
+    errorMsg.value = t('groups.create_error')
   } finally {
     creating.value = false
   }
@@ -65,7 +68,7 @@ async function accept(group: Group) {
 }
 
 async function decline(group: Group) {
-  if (!confirm(`ปฏิเสธคำเชิญกลุ่ม "${group.name}"?`)) return
+  if (!confirm(t('groups.decline_confirm', { name: group.name }))) return
   busyInvite.value = group.id
   try {
     await groupsStore.declineInvite(group.id)
@@ -80,20 +83,26 @@ function ownerName(group: Group): string {
 </script>
 
 <template>
-  <div class="flex flex-col gap-4">
+  <div class="flex flex-col gap-4 font-sans">
     <div class="flex items-center justify-between">
-      <h2 class="text-lg font-bold">หารค่าใช้จ่าย</h2>
-      <button class="btn btn-primary btn-sm" @click="openModal">+ สร้างกลุ่ม</button>
+      <h2 class="text-lg font-bold">{{ t('groups.title') }}</h2>
+      <button class="btn btn-primary btn-sm flex items-center gap-1 font-sans" @click="openModal">
+        <Plus class="w-4 h-4" />
+        {{ t('groups.create_group') }}
+      </button>
     </div>
 
-    <div v-if="groupsStore.error" class="alert alert-error text-sm">
-      โหลดข้อมูลไม่สำเร็จ: {{ groupsStore.error }}
+    <div v-if="groupsStore.error" class="alert alert-error text-sm font-sans">
+      {{ t('transactions.generic_error') || 'Failed to load data:' }} {{ groupsStore.error }}
     </div>
 
     <!-- คำเชิญที่รอตอบรับ -->
-    <div v-if="groupsStore.invitedGroups.length" class="card border border-primary/40 bg-base-100 shadow">
+    <div v-if="groupsStore.invitedGroups.length" class="card border border-primary/40 bg-base-100 shadow font-sans">
       <div class="card-body p-4">
-        <h3 class="card-title text-base">📨 คำเชิญเข้ากลุ่ม</h3>
+        <h3 class="card-title text-base flex items-center gap-1">
+          <Mail class="w-5 h-5 text-primary" />
+          {{ t('groups.group_invites') }}
+        </h3>
         <ul class="flex flex-col gap-2">
           <li
             v-for="group in groupsStore.invitedGroups"
@@ -102,21 +111,21 @@ function ownerName(group: Group): string {
           >
             <div class="min-w-0 flex-1">
               <p class="truncate text-sm font-semibold">{{ group.name }}</p>
-              <p class="text-xs opacity-60">ชวนโดย {{ ownerName(group) }}</p>
+              <p class="text-xs opacity-60">{{ t('groups.owner') }} {{ ownerName(group) }}</p>
             </div>
             <button
-              class="btn btn-primary btn-sm"
+              class="btn btn-primary btn-sm font-sans"
               :disabled="busyInvite === group.id"
               @click="accept(group)"
             >
-              ตอบรับ
+              {{ t('groups.accept') }}
             </button>
             <button
-              class="btn btn-ghost btn-sm"
+              class="btn btn-ghost btn-sm font-sans"
               :disabled="busyInvite === group.id"
               @click="decline(group)"
             >
-              ปฏิเสธ
+              {{ t('groups.decline') }}
             </button>
           </li>
         </ul>
@@ -129,75 +138,78 @@ function ownerName(group: Group): string {
 
     <p
       v-else-if="!groupsStore.groups.length && !groupsStore.invitedGroups.length"
-      class="py-10 text-center text-sm opacity-60"
+      class="py-10 text-center text-sm opacity-60 font-sans"
     >
-      ยังไม่มีกลุ่ม สร้างกลุ่มแล้วเชิญเพื่อนผ่านอีเมลได้เลย
+      {{ t('groups.no_groups') }}
     </p>
 
     <router-link
       v-for="group in groupsStore.groups"
       :key="group.id"
       :to="{ name: 'group-detail', params: { id: group.id } }"
-      class="card bg-base-100 shadow-sm transition hover:shadow-md"
+      class="card bg-base-100 shadow-sm transition hover:shadow-md font-sans"
     >
       <div class="card-body flex-row items-center p-4">
-        <span class="text-2xl">👥</span>
-        <div class="min-w-0 flex-1">
-          <p class="truncate font-semibold">{{ group.name }}</p>
+        <span class="p-2 rounded-full bg-primary/10 text-primary">
+          <Users class="w-5 h-5" />
+        </span>
+        <div class="min-w-0 flex-1 ml-2">
+          <p class="truncate font-semibold text-sm">{{ group.name }}</p>
           <p class="truncate text-xs opacity-60">
             {{ group.memberUids.map((uid) => group.members[uid]?.name ?? '?').join(', ') }}
           </p>
         </div>
-        <span class="badge badge-ghost">{{ group.memberUids.length }} คน</span>
-        <span v-if="group.invites.length" class="badge badge-outline badge-sm">
-          รอตอบรับ {{ group.invites.length }}
+        <span class="badge badge-ghost text-xs">{{ t('groups.members_badge', { count: group.memberUids.length }) }}</span>
+        <span v-if="group.invites.length" class="badge badge-outline badge-sm text-xs">
+          {{ t('groups.pending_invites') }} {{ group.invites.length }}
         </span>
       </div>
     </router-link>
 
     <dialog class="modal modal-bottom sm:modal-middle" :open="modalOpen">
-      <div class="modal-box">
-        <h3 class="mb-4 text-lg font-bold">สร้างกลุ่มใหม่</h3>
+      <div class="modal-box font-sans">
+        <h3 class="mb-4 text-lg font-bold">{{ t('groups.create_group_title') }}</h3>
 
         <label class="form-control mb-3">
-          <span class="label-text mb-1">ชื่อกลุ่ม</span>
+          <span class="label-text mb-1">{{ t('groups.group_name') }}</span>
           <input
             v-model="groupName"
             type="text"
-            placeholder="เช่น ทริปเชียงใหม่"
+            :placeholder="t('groups.group_name_placeholder')"
             class="input input-bordered w-full"
           />
         </label>
 
-        <span class="label-text mb-1 block">เชิญเพื่อนด้วยอีเมล (เพิ่มทีหลังได้)</span>
+        <span class="label-text mb-1 block">{{ t('groups.invite_emails') }}</span>
         <div class="flex flex-col gap-2">
           <div v-for="(_, i) in inviteEmails" :key="i" class="flex gap-2">
             <input
               v-model="inviteEmails[i]"
               type="email"
-              placeholder="friend@example.com"
+              :placeholder="t('groups.invite_email_placeholder')"
               class="input input-bordered w-full"
             />
             <button
               v-if="inviteEmails.length > 1"
-              class="btn btn-ghost btn-square"
+              class="btn btn-ghost btn-square flex items-center justify-center"
               @click="removeEmailField(i)"
             >
-              ✕
+              <X class="w-4 h-4 text-error" />
             </button>
           </div>
         </div>
-        <button class="btn btn-ghost btn-sm mt-2" @click="addEmailField">
-          + เพิ่มอีเมล
+        <button class="btn btn-ghost btn-sm mt-2 flex items-center gap-1" @click="addEmailField">
+          <Plus class="w-3.5 h-3.5" />
+          {{ t('groups.add_email') }}
         </button>
 
         <p v-if="errorMsg" class="mt-2 text-sm text-error">{{ errorMsg }}</p>
 
         <div class="modal-action">
-          <button class="btn btn-ghost" @click="modalOpen = false">ยกเลิก</button>
+          <button class="btn btn-ghost" @click="modalOpen = false">{{ t('transactions.cancel') }}</button>
           <button class="btn btn-primary" :disabled="creating" @click="create">
             <span v-if="creating" class="loading loading-spinner loading-sm"></span>
-            สร้างกลุ่ม
+            {{ t('groups.create_group_title') }}
           </button>
         </div>
       </div>

@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { watch } from 'vue'
+import { onMounted, watch } from 'vue'
 import { useRoute } from 'vue-router'
 import { useAuthStore } from './stores/auth'
 import { useTransactionsStore } from './stores/transactions'
@@ -10,6 +10,18 @@ const route = useRoute()
 const authStore = useAuthStore()
 const transactionsStore = useTransactionsStore()
 const groupsStore = useGroupsStore()
+
+onMounted(() => {
+  const savedTheme = localStorage.getItem('theme')
+  if (savedTheme === 'dark') {
+    document.documentElement.setAttribute('data-theme', 'dark')
+  } else if (savedTheme === 'light') {
+    document.documentElement.setAttribute('data-theme', 'emerald')
+  } else {
+    const prefersDark = window.matchMedia('(prefers-color-scheme: dark)').matches
+    document.documentElement.setAttribute('data-theme', prefersDark ? 'dark' : 'emerald')
+  }
+})
 
 // login แล้วค่อยเริ่มดึงข้อมูล / logout แล้วเคลียร์ทิ้ง
 watch(

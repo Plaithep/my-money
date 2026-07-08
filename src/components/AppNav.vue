@@ -1,44 +1,44 @@
 <script setup lang="ts">
-import { useRouter } from 'vue-router'
-import { useAuthStore } from '../stores/auth'
+import { useI18n } from 'vue-i18n'
+import {
+  LayoutDashboard,
+  ReceiptText,
+  Users,
+  Settings
+} from 'lucide-vue-next'
 
-const router = useRouter()
-const authStore = useAuthStore()
-
-async function logout() {
-  await authStore.signOut()
-  router.push({ name: 'login' })
-}
+const { t } = useI18n()
 </script>
 
 <template>
-  <header class="navbar bg-base-100 shadow-sm sticky top-0 z-30">
-    <div class="mx-auto flex w-full max-w-3xl items-center">
-      <router-link :to="{ name: 'dashboard' }" class="text-lg font-bold text-primary">
-        💸 My Money
+  <header class="navbar bg-base-100 shadow-sm sticky top-0 z-30 font-sans px-4">
+    <div class="mx-auto flex w-full max-w-3xl items-center justify-between">
+      <router-link :to="{ name: 'dashboard' }" class="text-base font-bold text-primary flex items-center gap-1.5">
+        <span>💸</span>
+        <span>My Money</span>
       </router-link>
-      <div class="ml-auto flex items-center gap-2">
-        <span class="hidden text-sm opacity-70 sm:inline">{{ authStore.displayName }}</span>
-        <button class="btn btn-ghost btn-sm" @click="logout">ออกจากระบบ</button>
-      </div>
     </div>
   </header>
 
-  <nav class="dock dock-sm z-30 bg-base-100 shadow">
+  <nav class="dock dock-sm z-30 bg-base-100 shadow font-sans">
     <router-link :to="{ name: 'dashboard' }" active-class="dock-active">
-      <span class="text-xl">📊</span>
-      <span class="dock-label">ภาพรวม</span>
+      <LayoutDashboard class="w-5 h-5" />
+      <span class="dock-label">{{ t('nav.overview') }}</span>
     </router-link>
     <router-link :to="{ name: 'transactions' }" active-class="dock-active">
-      <span class="text-xl">🧾</span>
-      <span class="dock-label">รายการ</span>
+      <ReceiptText class="w-5 h-5" />
+      <span class="dock-label">{{ t('nav.transactions') }}</span>
     </router-link>
     <router-link
       :to="{ name: 'groups' }"
       :class="{ 'dock-active': $route.path.startsWith('/groups') }"
     >
-      <span class="text-xl">👥</span>
-      <span class="dock-label">หารกัน</span>
+      <Users class="w-5 h-5" />
+      <span class="dock-label">{{ t('nav.groups') }}</span>
+    </router-link>
+    <router-link :to="{ name: 'settings' }" active-class="dock-active">
+      <Settings class="w-5 h-5" />
+      <span class="dock-label">{{ t('nav.settings') }}</span>
     </router-link>
   </nav>
 </template>
