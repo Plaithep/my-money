@@ -1,0 +1,38 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // ข้อมูลส่วนตัวของแต่ละ user (ธุรกรรมรายรับรายจ่าย)
+    match /users/{uid}/{document=**} {
+      allow read, write: if request.auth != null && request.auth.uid == uid;
+    }
+
+    // กลุ่มหารค่าใช้จ่ายแบบแชร์ระหว่าง user
+    match /groups/{groupId} {
+      function isMember() {
+        return request.auth != null && request.auth.uid in resource.data.memberUids;
+      }
+      function isInvited() {
+        return request.auth != null
+          && request.auth.token.email != null
+          && request.auth.token.email in resource.data.invites;
+      }
+
+      // สร้างกลุ่ม: ต้องตั้งตัวเองเป็นเจ้าของและสมาชิกคนเดียวตอนเริ่ม
+      allow create: if request.auth != null
+        && request.resource.data.ownerUid == request.auth.uid
+        && request.resource.data.memberUids == [request.auth.uid];
+
+      // สมาชิกอ่าน/แก้ได้ ผู้ถูกเชิญอ่านและแก้ได้ (เพื่อตอบรับ/ปฏิเสธคำเชิญ)
+      allow read, update: if isMember() || isInvited();
+
+      // ลบกลุ่มได้เฉพาะเจ้าของ
+      allow delete: if request.auth != null && resource.data.ownerUid == request.auth.uid;
+
+      // ค่าใช้จ่ายในกลุ่ม: สมาชิกเท่านั้น
+      match /expenses/{expenseId} {
+        allow read, write: if request.auth != null
+          && request.auth.uid in get(/databases/$(database)/documents/groups/$(groupId)).data.memberUids;
+      }
+    }
+  }
+}

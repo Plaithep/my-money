@@ -1,0 +1,41 @@
+/// <reference types="vitest/config" />
+import { defineConfig } from 'vite'
+import vue from '@vitejs/plugin-vue'
+import tailwindcss from '@tailwindcss/vite'
+import { VitePWA } from 'vite-plugin-pwa'
+
+// https://vite.dev/config/
+export default defineConfig({
+  plugins: [
+    vue(),
+    tailwindcss(),
+    VitePWA({
+      registerType: 'autoUpdate',
+      includeAssets: ['favicon.svg'],
+      manifest: {
+        name: 'My Money — บันทึกรายรับรายจ่าย',
+        short_name: 'My Money',
+        description: 'บันทึกรายรับรายจ่าย ดู dashboard และหารค่าใช้จ่ายกับเพื่อน',
+        lang: 'th',
+        theme_color: '#059669',
+        background_color: '#ffffff',
+        display: 'standalone',
+        start_url: '/',
+        icons: [
+          { src: 'pwa-192x192.png', sizes: '192x192', type: 'image/png' },
+          { src: 'pwa-512x512.png', sizes: '512x512', type: 'image/png' },
+          { src: 'pwa-512x512.png', sizes: '512x512', type: 'image/png', purpose: 'maskable' },
+        ],
+      },
+      workbox: {
+        globPatterns: ['**/*.{js,css,html,svg,png,ico,woff2}'],
+        // เส้นทาง /__/auth ของ Firebase Auth ต้องไม่ถูก service worker ดักไว้
+        navigateFallbackDenylist: [/^\/__\//],
+      },
+    }),
+  ],
+  test: {
+    environment: 'jsdom',
+    globals: true,
+  },
+})
