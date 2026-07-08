@@ -1,80 +1,45 @@
 import type { GroupExpense, Transfer } from '../types'
-import { fromSatang, splitEqually, toSatang } from './money'
+import { fromSatang, splitByRatios, splitEqually, toSatang } from './money'
+
+/** หารเงินตาม ratio ที่ผูกกับ participant (ใช้ร่วมกันทั้งแบบ % และแบบ share) */
+function splitByRatioMap(
+  amount: number,
+  ratios: Record<string, number>,
+  participants: string[],
+): Record<string, number> {
+  const shares = splitByRatios(
+    amount,
+    participants.map((uid) => ratios[uid] || 0),
+  )
+  const result: Record<string, number> = {}
+  participants.forEach((uid, i) => {
+    result[uid] = shares[i]
+  })
+  return result
+}
 
 /**
- * คำนวณยอดสุทธิของสมาชิกแต่ละคน (หน่วยบาท)
- * ค่าบวก = คนอื่นติดเงินเรา (จ่ายไปมากกว่าส่วนที่ต้องหาร)
- * ค่าลบ = เราติดเงินคนอื่น
- * ผลรวมของทุกคนเป็น 0 เสมอ
+ * หารเงินตามเปอร์เซ็นต์ (คาดว่ารวมกัน = 100) เศษสตางค์กระจายให้ผลรวมพอดี
+ * เช่น splitByPercentage(100, {a:20,b:50,c:30}, ['a','b','c']) => {a:20,b:50,c:30}
  */
 export function splitByPercentage(
   amount: number,
   percentages: Record<string, number>,
   participants: string[],
 ): Record<string, number> {
-  const totalSatangs = toSatang(amount)
-  const resultSatangs: Record<string, number> = {}
-  let sumSatangs = 0
-
-  participants.forEach((uid) => {
-    const pct = percentages[uid] || 0
-    const shareSatangs = Math.round(totalSatangs * (pct / 100))
-    resultSatangs[uid] = shareSatangs
-    sumSatangs += shareSatangs
-  })
-
-  // Adjust rounding difference if the percentages sum up to exactly 100%
-  const sumPct = participants.reduce((s, uid) => s + (percentages[uid] || 0), 0)
-  if (Math.abs(sumPct - 100) < 0.01 && participants.length > 0) {
-    const diff = totalSatangs - sumSatangs
-    if (diff !== 0) {
-      const lastUid = participants[participants.length - 1]
-      resultSatangs[lastUid] += diff
-    }
-  }
-
-  const result: Record<string, number> = {}
-  for (const [uid, sat] of Object.entries(resultSatangs)) {
-    result[uid] = fromSatang(sat)
-  }
-  return result
+  return splitByRatioMap(amount, percentages, participants)
 }
 
+/**
+ * หารเงินตามสัดส่วน/อัตราส่วน เช่น 2:5:3
+ * splitByShare(100, {a:2,b:5,c:3}, ['a','b','c']) => {a:20,b:50,c:30}
+ */
 export function splitByShare(
   amount: number,
   shares: Record<string, number>,
   participants: string[],
 ): Record<string, number> {
-  const totalSatangs = toSatang(amount)
-  const totalShares = participants.reduce((s, uid) => s + (shares[uid] || 0), 0)
-
-  const resultSatangs: Record<string, number> = {}
-  let sumSatangs = 0
-
-  if (totalShares > 0) {
-    participants.forEach((uid) => {
-      const sh = shares[uid] || 0
-      const shareSatangs = Math.round(totalSatangs * (sh / totalShares))
-      resultSatangs[uid] = shareSatangs
-      sumSatangs += shareSatangs
-    })
-
-    const diff = totalSatangs - sumSatangs
-    if (diff !== 0 && participants.length > 0) {
-      const lastUid = participants[participants.length - 1]
-      resultSatangs[lastUid] += diff
-    }
-  } else {
-    participants.forEach((uid) => {
-      resultSatangs[uid] = 0
-    })
-  }
-
-  const result: Record<string, number> = {}
-  for (const [uid, sat] of Object.entries(resultSatangs)) {
-    result[uid] = fromSatang(sat)
-  }
-  return result
+  return splitByRatioMap(amount, shares, participants)
 }
 
 /**
@@ -97,7 +62,7 @@ export function memberBalances(
     const splitType = expense.splitType || 'equal'
     const details = expense.splitDetails || {}
 
-    if (splitType === 'amount') {
+    if (splitType === 'amount' || splitType === 'itemized') {
       expense.participants.forEach((memberId) => {
         const shareAmount = details[memberId] || 0
         satang[memberId] = (satang[memberId] ?? 0) - toSatang(shareAmount)
@@ -168,4 +133,40 @@ export function settleExpenses(
   memberIds: string[],
 ): Transfer[] {
   return settle(memberBalances(expenses, memberIds))
+}
+
+/**
+ * คำนวณยอดสุทธิของสมาชิกแต่ละคน แยกตามสกุลเงิน
+ * คืนค่าเป็น Record<currency, Record<memberId, balance>>
+ */
+export function memberBalancesByCurrency(
+  expenses: Pick<GroupExpense, 'amount' | 'paidBy' | 'participants' | 'splitType' | 'splitDetails' | 'currency'>[],
+  memberIds: string[],
+): Record<string, Record<string, number>> {
+  const grouped: Record<string, typeof expenses> = {}
+  for (const exp of expenses) {
+    const cur = exp.currency || 'THB'
+    if (!grouped[cur]) grouped[cur] = []
+    grouped[cur].push(exp)
+  }
+
+  const result: Record<string, Record<string, number>> = {}
+  for (const [cur, exps] of Object.entries(grouped)) {
+    result[cur] = memberBalances(exps, memberIds)
+  }
+  return result
+}
+
+/**
+ * คำนวณรายการโอนเคลียร์หนี้แยกตามสกุลเงิน
+ * คืนค่าเป็น Record<currency, Transfer[]>
+ */
+export function settleByCurrency(
+  balancesByCurrency: Record<string, Record<string, number>>,
+): Record<string, Transfer[]> {
+  const result: Record<string, Transfer[]> = {}
+  for (const [cur, balances] of Object.entries(balancesByCurrency)) {
+    result[cur] = settle(balances)
+  }
+  return result
 }

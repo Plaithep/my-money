@@ -4,7 +4,8 @@ import {
   LayoutDashboard,
   ReceiptText,
   Users,
-  Settings
+  Settings,
+  Sparkles
 } from 'lucide-vue-next'
 
 const { t } = useI18n()
@@ -35,6 +36,10 @@ const { t } = useI18n()
     >
       <Users class="w-5 h-5" />
       <span class="dock-label">{{ t('nav.groups') }}</span>
+    </router-link>
+    <router-link :to="{ name: 'ai-advisor' }" active-class="dock-active">
+      <Sparkles class="w-5 h-5" />
+      <span class="dock-label">{{ t('nav.aiAdvisor') || 'ผู้ช่วย AI' }}</span>
     </router-link>
     <router-link :to="{ name: 'settings' }" active-class="dock-active">
       <Settings class="w-5 h-5" />

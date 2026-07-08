@@ -4,8 +4,8 @@ import { useRoute, useRouter } from 'vue-router'
 import { useGroupsStore } from '../stores/groups'
 import { useAuthStore } from '../stores/auth'
 import { useCategoriesStore } from '../stores/categories'
-import { memberBalances, settle } from '../lib/settlement'
-import { formatMoney } from '../lib/money'
+import { memberBalancesByCurrency, settleByCurrency } from '../lib/settlement'
+import { formatMoney, splitEqually, sumBaht } from '../lib/money'
 import { dateLabel, todayStr } from '../lib/dates'
 import { isValidEmail, normalizeEmail } from '../lib/email'
 import type { GroupExpense } from '../types'
@@ -13,8 +13,13 @@ import { useI18n } from 'vue-i18n'
 import { ChevronLeft, Pencil, Trash2, Plus, X, Copy, Mail } from 'lucide-vue-next'
 import { fileToCompressedDataUrl } from '../lib/image'
 import { categoryLabel } from '../lib/categories'
+import { isValidPromptPayId } from '../lib/promptpay'
 import ExpenseDoughnut from '../components/ExpenseDoughnut.vue'
+import PromptPayQR from '../components/PromptPayQR.vue'
+import MoneyInput from '../components/MoneyInput.vue'
 import { copyGroupInviteLink, sendGroupInviteEmail } from '../services/groupInvites'
+import { scanSlip } from '../services/slipScanner'
+import { scanReceipt } from '../services/receiptScanner'
 
 const route = useRoute()
 const router = useRouter()
@@ -40,16 +45,17 @@ function memberName(uid: string): string {
   return group.value?.members[uid]?.name ?? t('groupDetail.former_member')
 }
 
+// ยอดใช้จ่ายจริงของกลุ่ม — ไม่นับรายการ "จ่ายคืนหนี้" (settlement)
 const totalSpent = computed(() =>
-  groupsStore.expenses.reduce((sum, e) => sum + e.amount, 0),
+  sumBaht(groupsStore.expenses.filter((e) => !e.isSettlement).map((e) => e.amount)),
 )
 
-const balances = computed(() => {
+const balancesByCurrency = computed(() => {
   if (!group.value) return {}
-  return memberBalances(groupsStore.expenses, group.value.memberUids)
+  return memberBalancesByCurrency(groupsStore.expenses, group.value.memberUids)
 })
 
-const transfers = computed(() => settle(balances.value))
+const transfersByCurrency = computed(() => settleByCurrency(balancesByCurrency.value))
 
 // เชิญสมาชิกเพิ่ม
 const inviteEmail = ref('')
@@ -131,9 +137,22 @@ const paidBy = ref('')
 const participants = ref<string[]>([])
 const date = ref(todayStr())
 const category = ref('other-expense')
-const splitType = ref<'equal' | 'amount' | 'percentage' | 'share'>('equal')
+const splitType = ref<'equal' | 'amount' | 'percentage' | 'share' | 'itemized'>('equal')
+const expenseCurrency = ref('THB')
+
+interface GroupExpenseItemInput {
+  name: string
+  price: number | null
+  categoryId: string
+  customCategoryName?: string
+  participants: string[]
+}
+
+const items = ref<GroupExpenseItemInput[]>([])
 const splitDetails = ref<Record<string, number>>({})
 const expenseSlipData = ref('')
+const scanning = ref(false)
+const scanMessage = ref('')
 const saving = ref(false)
 const errorMsg = ref('')
 const editingExpenseId = ref<string | null>(null)
@@ -150,6 +169,47 @@ const settleSlipData = ref('')
 const settleFileInput = ref<HTMLInputElement | null>(null)
 const settling = ref(false)
 const settleErrorMsg = ref('')
+const settleCurrency = ref('THB')
+
+// PromptPay ของผู้รับเงิน (settleTo) สำหรับสร้าง QR ให้ผู้จ่ายสแกน
+const settleToPromptPay = computed(() => {
+  const id = group.value?.members[settleTo.value]?.promptPayId
+  return id && isValidPromptPayId(id) ? id : ''
+})
+
+// ตั้ง PromptPay ของตัวเองในกลุ่ม
+const myPromptPayInput = ref('')
+const promptPaySaving = ref(false)
+const promptPayMsg = ref('')
+
+watch(
+  () => group.value?.members[myUid.value]?.promptPayId,
+  (id) => {
+    myPromptPayInput.value = id ?? ''
+  },
+  { immediate: true },
+)
+
+const myPromptPayIsValid = computed(
+  () => !myPromptPayInput.value.trim() || isValidPromptPayId(myPromptPayInput.value),
+)
+
+async function saveMyPromptPay() {
+  promptPayMsg.value = ''
+  if (!myPromptPayIsValid.value) {
+    promptPayMsg.value = t('groupDetail.promptpay_invalid')
+    return
+  }
+  promptPaySaving.value = true
+  try {
+    await groupsStore.setMyPromptPay(groupId.value, myPromptPayInput.value.trim())
+    promptPayMsg.value = t('groupDetail.promptpay_saved')
+  } catch {
+    promptPayMsg.value = t('groups.create_error')
+  } finally {
+    promptPaySaving.value = false
+  }
+}
 
 // พรีวิวรูปภาพ
 const previewImage = ref('')
@@ -167,14 +227,99 @@ function viewImage(url: string, title: string) {
   previewOpen.value = true
 }
 
+let scanType = ref<'slip' | 'receipt'>('slip')
+
+function selectSlipFile() {
+  scanType.value = 'slip'
+  expenseFileInput.value?.click()
+}
+
+function selectReceiptFile() {
+  scanType.value = 'receipt'
+  expenseFileInput.value?.click()
+}
+
 async function onExpenseFileSelected(event: Event) {
   const file = (event.target as HTMLInputElement).files?.[0]
   if (expenseFileInput.value) expenseFileInput.value.value = ''
   if (!file) return
+  errorMsg.value = ''
+  scanMessage.value = ''
+  scanning.value = true
   try {
     expenseSlipData.value = await fileToCompressedDataUrl(file)
-  } catch {
-    errorMsg.value = t('transactions.file_error')
+    if (scanType.value === 'slip') {
+      const slip = await scanSlip(expenseSlipData.value, categoriesStore.expenseCategories)
+      if (slip.amount) amount.value = slip.amount
+      if (slip.date) date.value = slip.date
+      if (slip.note) description.value = slip.note
+      if (slip.category) category.value = slip.category
+      scanMessage.value = slip.amount
+        ? t('transactions.scan_success')
+        : t('transactions.scan_fail')
+    } else {
+      const res = await scanReceipt(expenseSlipData.value)
+      if (res.items && res.items.length > 0) {
+        splitType.value = 'itemized'
+        items.value = res.items.map(it => {
+          const cleanCatName = it.category.trim()
+          const matched = categoriesStore.categories.find(
+            c => c.label.toLowerCase().includes(cleanCatName.toLowerCase()) ||
+                 cleanCatName.toLowerCase().includes(c.label.toLowerCase())
+          )
+          return {
+            name: it.name,
+            price: it.price,
+            categoryId: matched ? matched.id : '__custom__',
+            customCategoryName: matched ? undefined : it.category,
+            participants: [...(group.value?.memberUids || [])]
+          }
+        })
+        const totalAmount = items.value.reduce((sum, item) => sum + (item.price || 0), 0)
+        amount.value = totalAmount
+        scanMessage.value = t('groupDetail.item_scan_success')
+      } else {
+        scanMessage.value = t('transactions.scan_fail')
+      }
+    }
+  } catch (error) {
+    console.error(error)
+    const message = error instanceof Error ? error.message : ''
+    scanMessage.value = message.includes('SCAN_AUTH_401')
+      ? t('transactions.scan_auth_error')
+      : t('transactions.scan_fail')
+  } finally {
+    scanning.value = false
+  }
+}
+
+function removeExpenseImage() {
+  expenseSlipData.value = ''
+  scanMessage.value = ''
+}
+
+function addItem() {
+  items.value.push({
+    name: '',
+    price: null,
+    categoryId: defaultExpenseCategoryId(),
+    customCategoryName: '',
+    participants: [...(group.value?.memberUids || [])]
+  })
+}
+
+function removeItem(index: number) {
+  items.value.splice(index, 1)
+}
+
+function toggleItemParticipant(itemIdx: number, uid: string) {
+  const item = items.value[itemIdx]
+  if (!item) return
+  const pIdx = item.participants.indexOf(uid)
+  if (pIdx >= 0) {
+    item.participants.splice(pIdx, 1)
+  } else {
+    item.participants.push(uid)
   }
 }
 
@@ -189,10 +334,11 @@ async function onSettleFileSelected(event: Event) {
   }
 }
 
-function openSettleModal(fromUid: string, toUid: string, amt: number) {
+function openSettleModal(fromUid: string, toUid: string, amt: number, cur: string = 'THB') {
   settleFrom.value = fromUid
   settleTo.value = toUid
   settleAmount.value = amt
+  settleCurrency.value = cur
   settleSlipData.value = ''
   settleErrorMsg.value = ''
   settleModalOpen.value = true
@@ -216,6 +362,7 @@ async function saveSettlement() {
       category: 'other-expense',
       isSettlement: true,
       imageData: settleSlipData.value || undefined,
+      currency: settleCurrency.value,
     }
     await groupsStore.addExpense(groupId.value, expenseData)
     settleModalOpen.value = false
@@ -227,19 +374,25 @@ async function saveSettlement() {
 }
 
 function distributeEqually() {
+  const uids = participants.value
+  const n = uids.length
+  if (n === 0) return
   if (splitType.value === 'percentage') {
-    const defaultPct = Math.round(100 / participants.value.length)
-    participants.value.forEach((uid) => {
-      splitDetails.value[uid] = defaultPct
+    // กระจายเศษ % ให้คนแรก ๆ เพื่อให้รวมกันได้ 100 พอดี (เช่น 3 คน => 34,33,33)
+    const base = Math.floor(100 / n)
+    const remainder = 100 - base * n
+    uids.forEach((uid, i) => {
+      splitDetails.value[uid] = base + (i < remainder ? 1 : 0)
     })
   } else if (splitType.value === 'share') {
-    participants.value.forEach((uid) => {
+    uids.forEach((uid) => {
       splitDetails.value[uid] = 1
     })
   } else if (splitType.value === 'amount') {
-    const defaultAmt = Number(((amount.value || 0) / participants.value.length).toFixed(2))
-    participants.value.forEach((uid) => {
-      splitDetails.value[uid] = defaultAmt
+    // ใช้ตัวหารกลางที่กระจายเศษสตางค์ให้รวมเท่ายอดเต็มพอดี
+    const shares = splitEqually(amount.value || 0, n)
+    uids.forEach((uid, i) => {
+      splitDetails.value[uid] = shares[i]
     })
   }
 }
@@ -257,8 +410,11 @@ function openModal() {
   date.value = todayStr()
   category.value = defaultExpenseCategoryId()
   splitType.value = 'equal'
+  expenseCurrency.value = 'THB'
   splitDetails.value = {}
+  items.value = []
   expenseSlipData.value = ''
+  scanMessage.value = ''
   errorMsg.value = ''
   editingExpenseId.value = null
   modalOpen.value = true
@@ -273,8 +429,11 @@ function editExpense(e: GroupExpense) {
   date.value = e.date
   category.value = e.category || defaultExpenseCategoryId()
   splitType.value = e.splitType || 'equal'
+  expenseCurrency.value = e.currency || 'THB'
   splitDetails.value = { ...(e.splitDetails || {}) }
+  items.value = e.items ? e.items.map(item => ({ ...item })) : []
   expenseSlipData.value = e.imageData || ''
+  scanMessage.value = e.imageData ? t('transactions.remove_image') || 'แนบรูปแล้ว' : ''
   errorMsg.value = ''
   editingExpenseId.value = e.id
   modalOpen.value = true
@@ -301,20 +460,42 @@ async function saveExpense() {
     errorMsg.value = t('groupDetail.expense_desc_error')
     return
   }
-  if (!amount.value || amount.value <= 0) {
-    errorMsg.value = t('groupDetail.amount_error')
-    return
-  }
-  if (participants.value.length === 0) {
-    errorMsg.value = t('groupDetail.participant_error')
-    return
+
+  if (splitType.value === 'itemized') {
+    if (items.value.length === 0) {
+      errorMsg.value = 'กรุณาเพิ่มรายการสินค้าอย่างน้อย 1 รายการ'
+      return
+    }
+    for (const item of items.value) {
+      if (!item.name.trim()) {
+        errorMsg.value = 'กรุณาใส่ชื่อรายการสินค้าทุกรายการ'
+        return
+      }
+      if (item.price === null || item.price <= 0) {
+        errorMsg.value = 'กรุณาใส่ราคาที่ถูกต้องให้ทุกรายการสินค้า'
+        return
+      }
+      if (item.participants.length === 0) {
+        errorMsg.value = `กรุณาเลือกคนหารในรายการ "${item.name}" อย่างน้อย 1 คน`
+        return
+      }
+    }
+  } else {
+    if (!amount.value || amount.value <= 0) {
+      errorMsg.value = t('groupDetail.amount_error')
+      return
+    }
+    if (participants.value.length === 0) {
+      errorMsg.value = t('groupDetail.participant_error')
+      return
+    }
   }
 
-  // Validations for unequal splits
+  // Validations for unequal splits (non-itemized)
   if (splitType.value === 'amount') {
     const sumAmt = participants.value.reduce((s, uid) => s + (splitDetails.value[uid] || 0), 0)
-    if (Math.abs(sumAmt - amount.value) > 0.01) {
-      errorMsg.value = `${t('groupDetail.split_total')}: ${formatMoney(sumAmt)} / ${t('groupDetail.amount')}: ${formatMoney(amount.value)}`
+    if (Math.abs(sumAmt - (amount.value || 0)) > 0.01) {
+      errorMsg.value = `${t('groupDetail.split_total')}: ${formatMoney(sumAmt)} / ${t('groupDetail.amount')}: ${formatMoney(amount.value || 0)}`
       return
     }
   } else if (splitType.value === 'percentage') {
@@ -333,6 +514,48 @@ async function saveExpense() {
 
   saving.value = true
   try {
+    if (splitType.value === 'itemized' && group.value) {
+      // 1. Create custom categories on-the-fly
+      for (const item of items.value) {
+        if (item.categoryId === '__custom__' && item.customCategoryName?.trim()) {
+          const cleanLabel = item.customCategoryName.trim()
+          const existing = categoriesStore.categories.find(
+            c => c.label.toLowerCase() === cleanLabel.toLowerCase()
+          )
+          if (existing) {
+            item.categoryId = existing.id
+          } else {
+            const newId = await categoriesStore.addCategory({
+              label: cleanLabel,
+              icon: 'Box',
+              type: 'expense'
+            })
+            item.categoryId = newId
+          }
+        }
+      }
+
+      // 2. Sum amounts of all items
+      const totalAmount = items.value.reduce((sum, item) => sum + (item.price || 0), 0)
+      amount.value = totalAmount
+
+      // 3. Compute split details
+      const details: Record<string, number> = {}
+      group.value.memberUids.forEach(uid => {
+        details[uid] = 0
+      })
+      items.value.forEach(item => {
+        const pUids = item.participants
+        if (pUids.length === 0) return
+        const shares = splitEqually(item.price || 0, pUids.length)
+        pUids.forEach((uid, idx) => {
+          details[uid] = Number((details[uid] + shares[idx]).toFixed(2))
+        })
+      })
+      participants.value = group.value.memberUids.filter(uid => details[uid] > 0)
+      splitDetails.value = details
+    }
+
     const sanitizedSplitDetails =
       splitType.value === 'equal'
         ? undefined
@@ -341,7 +564,7 @@ async function saveExpense() {
           )
     const expenseData = {
       description: description.value.trim(),
-      amount: amount.value,
+      amount: amount.value || 0,
       paidBy: paidBy.value,
       participants: [...participants.value],
       date: date.value,
@@ -349,6 +572,13 @@ async function saveExpense() {
       splitType: splitType.value,
       splitDetails: sanitizedSplitDetails,
       imageData: expenseSlipData.value || undefined,
+      items: splitType.value === 'itemized' ? items.value.map(it => ({
+        name: it.name.trim(),
+        price: it.price || 0,
+        categoryId: it.categoryId,
+        participants: [...it.participants]
+      })) : undefined,
+      currency: expenseCurrency.value
     }
     if (editingExpenseId.value) {
       await groupsStore.updateExpense(groupId.value, editingExpenseId.value, expenseData)
@@ -417,11 +647,9 @@ const maxSpent = computed(() => {
   return max > 0 ? max : 100
 })
 
-const totalSettlements = computed(() => {
-  return groupsStore.expenses
-    .filter((e) => e.isSettlement)
-    .reduce((sum, e) => sum + e.amount, 0)
-})
+const totalSettlements = computed(() =>
+  sumBaht(groupsStore.expenses.filter((e) => e.isSettlement).map((e) => e.amount)),
+)
 </script>
 
 <template>
@@ -510,6 +738,29 @@ const totalSettlements = computed(() => {
         <p class="text-xs opacity-50 font-sans">
           {{ t('groupDetail.invite_info') }}
         </p>
+
+        <!-- PromptPay ของฉันในกลุ่มนี้ (ใช้สร้าง QR รับเงินคืนหนี้) -->
+        <div class="mt-3 border-t border-base-200 pt-3">
+          <span class="label-text mb-1 block font-sans">{{ t('groupDetail.my_promptpay') }}</span>
+          <form class="flex gap-2" @submit.prevent="saveMyPromptPay">
+            <input
+              v-model="myPromptPayInput"
+              type="text"
+              inputmode="numeric"
+              :placeholder="t('groupDetail.promptpay_placeholder')"
+              class="input input-bordered input-sm flex-1 font-sans"
+              :class="{ 'input-error': !myPromptPayIsValid }"
+            />
+            <button type="submit" class="btn btn-outline btn-sm font-sans" :disabled="promptPaySaving">
+              <span v-if="promptPaySaving" class="loading loading-spinner loading-xs"></span>
+              {{ t('groupDetail.save') }}
+            </button>
+          </form>
+          <p v-if="promptPayMsg" class="text-xs mt-1 font-sans" :class="myPromptPayIsValid ? 'text-success' : 'text-error'">
+            {{ promptPayMsg }}
+          </p>
+          <p class="text-xs opacity-50 font-sans mt-1">{{ t('groupDetail.promptpay_info') }}</p>
+        </div>
       </div>
     </div>
 
@@ -531,62 +782,83 @@ const totalSettlements = computed(() => {
     </div>
 
     <div v-if="activeTab === 'expenses'" class="flex flex-col gap-4">
-      <!-- ใครต้องจ่ายใคร -->
+      <!-- ใครต้องจ่ายใคร (แยกตามสกุลเงิน) -->
       <div class="card bg-base-100 shadow">
         <div class="card-body p-4">
           <h3 class="card-title text-base font-sans">{{ t('groupDetail.who_owes_whom') }}</h3>
-          <p v-if="!transfers.length" class="py-2 text-center text-sm opacity-60 font-sans">
-            {{ groupsStore.expenses.length ? t('groupDetail.settle_all') : t('groupDetail.no_expenses_settle') }}
-          </p>
-          <ul v-else class="flex flex-col gap-2">
-            <li
-              v-for="(t, i) in transfers"
-              :key="i"
-              class="flex items-center gap-2 rounded-lg bg-base-200 px-3 py-2 text-sm font-sans"
-            >
-              <div class="min-w-0 flex-1">
-                <span class="font-semibold">{{ memberName(t.from) }}</span>
-                <span class="opacity-60 mx-1">{{ $t('groupDetail.paid_to') }}</span>
-                <span class="font-semibold">{{ memberName(t.to) }}</span>
-              </div>
-              <span class="font-bold text-primary mr-2">{{ formatMoney(t.amount) }}</span>
-              <button
-                class="btn btn-primary btn-xs font-sans px-2"
-                @click="openSettleModal(t.from, t.to, t.amount)"
-              >
-                {{ $t('groupDetail.settle_btn') }}
-              </button>
-            </li>
-          </ul>
+          
+          <div v-if="Object.keys(transfersByCurrency).length === 0" class="py-2 text-center text-sm opacity-60 font-sans">
+            {{ t('groupDetail.no_expenses_settle') }}
+          </div>
+          
+          <div v-else class="flex flex-col gap-4">
+            <div v-for="(currencyTransfers, cur) in transfersByCurrency" :key="cur" class="flex flex-col gap-2">
+              <span class="text-xs font-bold badge badge-primary font-sans">{{ cur }}</span>
+              
+              <p v-if="!currencyTransfers.length" class="text-xs opacity-60 font-sans pl-1">
+                {{ t('groupDetail.settle_all') }}
+              </p>
+              <ul v-else class="flex flex-col gap-2">
+                <li
+                  v-for="(t, i) in currencyTransfers"
+                  :key="i"
+                  class="flex items-center gap-2 rounded-lg bg-base-200 px-3 py-2 text-sm font-sans"
+                >
+                  <div class="min-w-0 flex-1">
+                    <span class="font-semibold">{{ memberName(t.from) }}</span>
+                    <span class="opacity-60 mx-1">{{ $t('groupDetail.paid_to') }}</span>
+                    <span class="font-semibold">{{ memberName(t.to) }}</span>
+                  </div>
+                  <span class="font-bold text-primary mr-2">{{ formatMoney(t.amount) }} {{ cur }}</span>
+                  <button
+                    class="btn btn-primary btn-xs font-sans px-2"
+                    @click="openSettleModal(t.from, t.to, t.amount, String(cur))"
+                  >
+                    {{ $t('groupDetail.settle_btn') }}
+                  </button>
+                </li>
+              </ul>
+            </div>
+          </div>
         </div>
       </div>
 
-      <!-- ยอดสุทธิรายคน -->
+      <!-- ยอดสุทธิรายคน (แยกตามสกุลเงิน) -->
       <div class="card bg-base-100 shadow">
         <div class="card-body p-4">
-          <h3 class="card-title text-base font-sans">{{ t('groupDetail.net_balances') }}</h3>
-          <ul class="divide-y divide-base-200">
-            <li
-              v-for="uid in group.memberUids"
-              :key="uid"
-              class="flex items-center justify-between py-2 text-sm font-sans"
-            >
-              <span>{{ memberName(uid) }}</span>
-              <span
-                class="font-semibold"
-                :class="
-                  (balances[uid] ?? 0) > 0
-                    ? 'text-success'
-                    : (balances[uid] ?? 0) < 0
-                      ? 'text-error'
-                      : 'opacity-60'
-                "
-              >
-                {{ (balances[uid] ?? 0) > 0 ? '+' : '' }}{{ formatMoney(balances[uid] ?? 0) }}
-              </span>
-            </li>
-          </ul>
-          <p class="text-xs opacity-50 font-sans">{{ t('groupDetail.net_balances_desc') }}</p>
+          <h3 class="card-title text-base font-sans">{{ t('groupDetail.split_currency_grouped') }}</h3>
+          
+          <div v-if="Object.keys(balancesByCurrency).length === 0" class="py-2 text-center text-sm opacity-60 font-sans">
+            {{ t('groupDetail.no_expenses_settle') }}
+          </div>
+          
+          <div v-else class="flex flex-col gap-4">
+            <div v-for="(currencyBalances, cur) in balancesByCurrency" :key="cur" class="flex flex-col gap-1.5">
+              <span class="text-xs font-bold badge badge-secondary font-sans mb-1">{{ cur }}</span>
+              <ul class="divide-y divide-base-200 pl-1">
+                <li
+                  v-for="uid in group.memberUids"
+                  :key="uid"
+                  class="flex items-center justify-between py-1.5 text-sm font-sans"
+                >
+                  <span>{{ memberName(uid) }}</span>
+                  <span
+                    class="font-semibold"
+                    :class="
+                      (currencyBalances[uid] ?? 0) > 0
+                        ? 'text-success'
+                        : (currencyBalances[uid] ?? 0) < 0
+                          ? 'text-error'
+                          : 'opacity-60'
+                    "
+                  >
+                    {{ (currencyBalances[uid] ?? 0) > 0 ? '+' : '' }}{{ formatMoney(currencyBalances[uid] ?? 0) }} {{ cur }}
+                  </span>
+                </li>
+              </ul>
+            </div>
+          </div>
+          <p class="text-xs opacity-50 font-sans mt-2">{{ t('groupDetail.net_balances_desc') }}</p>
         </div>
       </div>
 
@@ -644,7 +916,7 @@ const totalSettlements = computed(() => {
                 </p>
               </div>
               <span class="text-sm font-semibold mr-1" :class="e.isSettlement ? 'text-primary' : ''">
-                {{ formatMoney(e.amount) }}
+                {{ formatMoney(e.amount) }} {{ e.currency || 'THB' }}
               </span>
               <button class="btn btn-circle btn-ghost btn-xs text-info" :title="$t('transactions.edit_transaction')" @click="editExpense(e)">
                 <Pencil class="w-3.5 h-3.5" />
@@ -664,7 +936,7 @@ const totalSettlements = computed(() => {
       <div class="grid grid-cols-2 gap-3">
         <div class="card bg-base-100 p-3 shadow text-center">
           <span class="text-xs opacity-60">{{ t('groupDetail.total_spent') }}</span>
-          <span class="text-lg font-bold text-primary mt-1">{{ formatMoney(totalSpent - totalSettlements) }}</span>
+          <span class="text-lg font-bold text-primary mt-1">{{ formatMoney(totalSpent) }}</span>
         </div>
         <div class="card bg-base-100 p-3 shadow text-center">
           <span class="text-xs opacity-60">{{ t('groupDetail.total_settlements') }}</span>
@@ -722,23 +994,29 @@ const totalSettlements = computed(() => {
             />
           </label>
 
-          <div class="grid grid-cols-2 gap-2">
-            <label class="form-control">
+          <div class="grid grid-cols-3 gap-2">
+            <label class="form-control col-span-2">
               <span class="label-text mb-1">{{ t('groupDetail.amount') }}</span>
-              <input
-                v-model.number="amount"
-                type="number"
-                inputmode="decimal"
-                min="0"
-                step="0.01"
-                placeholder="0.00"
-                class="input input-bordered w-full font-sans"
-              />
+              <div class="join w-full">
+                <select v-model="expenseCurrency" class="select select-bordered join-item font-sans px-2">
+                  <option value="THB">THB ฿</option>
+                  <option value="USD">USD $</option>
+                  <option value="JPY">JPY ¥</option>
+                  <option value="EUR">EUR €</option>
+                  <option value="SGD">SGD S$</option>
+                </select>
+                <MoneyInput
+                  v-model="amount"
+                  placeholder="0.00"
+                  class="input input-bordered join-item w-full font-sans"
+                  :disabled="splitType === 'itemized'"
+                />
+              </div>
             </label>
 
-            <label class="form-control">
+            <label class="form-control col-span-1">
               <span class="label-text mb-1">{{ t('groupDetail.categories_chart') }}</span>
-              <select v-model="category" class="select select-bordered w-full font-sans">
+              <select v-model="category" class="select select-bordered w-full font-sans px-2">
                 <option v-for="cat in expenseCategories" :key="cat.id" :value="cat.id">
                   {{ categoryLabel(cat, t) }}
                 </option>
@@ -770,11 +1048,12 @@ const totalSettlements = computed(() => {
               <option value="amount">{{ t('groupDetail.split_amount') }}</option>
               <option value="percentage">{{ t('groupDetail.split_percentage') }}</option>
               <option value="share">{{ t('groupDetail.split_share') }}</option>
+              <option value="itemized">{{ t('groupDetail.split_itemized') }}</option>
             </select>
           </div>
 
           <!-- ติ๊กเลือกคนร่วมหาร -->
-          <div>
+          <div v-if="splitType !== 'itemized'">
             <span class="label-text mb-1 block">{{ t('groupDetail.participants') }}</span>
             <div class="flex flex-wrap gap-2">
               <button
@@ -791,7 +1070,7 @@ const totalSettlements = computed(() => {
           </div>
 
           <!-- ช่องกรอกสัดส่วนไม่เท่ากัน -->
-          <div v-if="splitType !== 'equal'" class="flex flex-col gap-2 bg-base-200 p-3 rounded-lg">
+          <div v-if="splitType !== 'equal' && splitType !== 'itemized'" class="flex flex-col gap-2 bg-base-200 p-3 rounded-lg">
             <div class="flex justify-between items-center mb-1">
               <span class="text-xs font-semibold">{{ t('groupDetail.split_type') }}</span>
               <button type="button" class="btn btn-ghost btn-xs text-primary font-sans px-1" @click="distributeEqually">
@@ -816,6 +1095,77 @@ const totalSettlements = computed(() => {
             </div>
           </div>
 
+          <!-- รายการสำหรับการหารแบบระบุชิ้น (Itemized split) -->
+          <div v-if="splitType === 'itemized' && group" class="flex flex-col gap-4 bg-base-200 p-3 rounded-lg border border-base-300">
+            <div class="flex justify-between items-center">
+              <span class="text-sm font-bold text-primary">รายการสินค้า/อาหาร</span>
+              <button type="button" class="btn btn-outline btn-xs font-sans" @click="addItem">
+                {{ t('groupDetail.add_item_btn') }}
+              </button>
+            </div>
+
+            <div v-for="(item, idx) in items" :key="idx" class="flex flex-col gap-2 p-2.5 rounded bg-base-100 border border-base-200 shadow-sm">
+              <!-- Item Row header with name & price & delete -->
+              <div class="flex items-center gap-1.5">
+                <input
+                  v-model="item.name"
+                  type="text"
+                  :placeholder="t('groupDetail.item_name_placeholder')"
+                  class="input input-bordered input-xs flex-1 font-sans font-semibold focus:input-primary"
+                />
+                <div class="relative flex items-center">
+                  <input
+                    v-model.number="item.price"
+                    type="number"
+                    step="any"
+                    min="0"
+                    :placeholder="t('groupDetail.item_price_placeholder')"
+                    class="input input-bordered input-xs w-20 text-right font-sans font-bold pr-4 focus:input-primary"
+                  />
+                  <span class="absolute right-1 text-xs opacity-50">฿</span>
+                </div>
+                <button type="button" class="btn btn-ghost btn-circle btn-xs text-error" @click="removeItem(idx)">
+                  <Trash2 class="w-3.5 h-3.5" />
+                </button>
+              </div>
+
+              <!-- Item Category selector -->
+              <div class="flex flex-col gap-1">
+                <select v-model="item.categoryId" class="select select-bordered select-xs w-full font-sans">
+                  <option v-for="cat in expenseCategories" :key="cat.id" :value="cat.id">
+                    {{ categoryLabel(cat, t) }}
+                  </option>
+                  <option value="__custom__">{{ t('groupDetail.item_custom_category') }}</option>
+                </select>
+                <!-- Custom category name input if __custom__ selected -->
+                <input
+                  v-if="item.categoryId === '__custom__'"
+                  v-model="item.customCategoryName"
+                  type="text"
+                  :placeholder="t('groupDetail.custom_category_placeholder')"
+                  class="input input-bordered input-xs w-full font-sans"
+                />
+              </div>
+
+              <!-- Item participants checkboxes -->
+              <div class="flex flex-col gap-1 mt-1 border-t border-base-100 pt-1.5">
+                <span class="text-xs font-semibold opacity-60">คนหารรายการนี้:</span>
+                <div class="flex flex-wrap gap-1">
+                  <button
+                    v-for="uid in group.memberUids"
+                    :key="uid"
+                    type="button"
+                    class="btn btn-xs font-sans"
+                    :class="item.participants.includes(uid) ? 'btn-primary' : 'btn-ghost bg-base-200'"
+                    @click="toggleItemParticipant(idx, uid)"
+                  >
+                    {{ memberName(uid) }}
+                  </button>
+                </div>
+              </div>
+            </div>
+          </div>
+
           <!-- แนบรูปภาพสลิป -->
           <div>
             <span class="label-text mb-1 block">{{ t('groupDetail.settle_slip') }} (ไม่บังคับ)</span>
@@ -827,14 +1177,26 @@ const totalSettlements = computed(() => {
               @change="onExpenseFileSelected"
             />
 
-            <div v-if="!expenseSlipData">
+            <div v-if="!expenseSlipData" class="grid grid-cols-2 gap-2">
               <button
                 type="button"
-                class="btn btn-outline btn-block btn-sm flex items-center gap-1 font-sans"
-                @click="expenseFileInput?.click()"
+                class="btn btn-outline btn-sm flex items-center justify-center gap-1 font-sans"
+                :disabled="scanning"
+                @click="selectSlipFile"
               >
-                <Plus class="w-4 h-4" />
-                {{ t('groupDetail.upload_slip_btn') }}
+                <span v-if="scanning && scanType === 'slip'" class="loading loading-spinner loading-xs"></span>
+                <span v-else>📷</span>
+                สแกนยอดรวม
+              </button>
+              <button
+                type="button"
+                class="btn btn-outline btn-sm flex items-center justify-center gap-1 font-sans"
+                :disabled="scanning"
+                @click="selectReceiptFile"
+              >
+                <span v-if="scanning && scanType === 'receipt'" class="loading loading-spinner loading-xs"></span>
+                <span v-else>🧾</span>
+                สแกนแยกรายการ
               </button>
             </div>
 
@@ -845,11 +1207,23 @@ const totalSettlements = computed(() => {
               <button
                 type="button"
                 class="btn btn-ghost btn-circle btn-xs text-error"
-                @click="expenseSlipData = ''"
+                @click="removeExpenseImage"
               >
                 <X class="w-3.5 h-3.5" />
               </button>
             </div>
+          </div>
+
+          <div v-if="scanning" class="alert alert-info text-sm py-2 mt-1">
+            <span class="loading loading-spinner loading-xs"></span>
+            {{ t('transactions.scanning') }}
+          </div>
+          <div
+            v-else-if="scanMessage"
+            class="alert text-sm py-2 mt-1"
+            :class="scanMessage.includes('✓') || scanMessage.includes('สำเร็จ') || scanMessage.includes('success') ? 'alert-success' : 'alert-warning'"
+          >
+            {{ scanMessage }}
           </div>
 
           <p v-if="errorMsg" class="text-sm text-error font-sans">{{ errorMsg }}</p>
@@ -886,14 +1260,22 @@ const totalSettlements = computed(() => {
 
           <div class="form-control">
             <span class="label-text mb-1">{{ t('groupDetail.settle_amount') }}</span>
-            <input
-              v-model.number="settleAmount"
-              type="number"
-              inputmode="decimal"
-              min="0.01"
-              step="0.01"
-              class="input input-bordered w-full text-lg font-sans font-bold"
-            />
+            <div class="join w-full">
+              <span class="join-item btn btn-active font-bold pointer-events-none">{{ settleCurrency }}</span>
+              <MoneyInput
+                v-model="settleAmount"
+                class="input input-bordered join-item w-full text-lg font-sans font-bold"
+              />
+            </div>
+          </div>
+
+          <!-- QR PromptPay ของผู้รับเงิน ให้ผู้จ่ายสแกนโอนได้เลย (เฉพาะสกุลเงิน THB) -->
+          <div v-if="settleToPromptPay && settleCurrency === 'THB'" class="flex flex-col items-center gap-1 rounded-lg bg-base-200 p-3">
+            <span class="text-xs opacity-70 font-sans">
+              {{ t('groupDetail.scan_to_pay', { name: memberName(settleTo) }) }}
+            </span>
+            <PromptPayQR :prompt-pay-id="settleToPromptPay" :amount="settleAmount" :size="200" />
+            <span class="text-xs opacity-50 font-sans">{{ t('groupDetail.promptpay_qr_hint') }}</span>
           </div>
 
           <div>

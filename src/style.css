@@ -8,3 +8,39 @@
 html, body, button, input, select, textarea, .font-sans {
   font-family: 'Outfit', 'Noto Sans Thai', sans-serif !important;
 }
+
+/* Glassmorphism Dialog Backdrops */
+.modal::backdrop,
+.modal-backdrop {
+  backdrop-filter: blur(8px) !important;
+  background-color: rgba(0, 0, 0, 0.4) !important;
+}
+
+/* Premium Drawer styles on mobile */
+@media (max-width: 640px) {
+  .modal-bottom {
+    align-items: flex-end;
+  }
+  
+  .modal-bottom .modal-box {
+    width: 100%;
+    max-width: 100%;
+    border-top-left-radius: 1.75rem !important;
+    border-top-right-radius: 1.75rem !important;
+    border-bottom-left-radius: 0px !important;
+    border-bottom-right-radius: 0px !important;
+    padding-top: 1.25rem;
+    box-shadow: 0 -10px 25px -5px rgba(0, 0, 0, 0.1), 0 -8px 10px -6px rgba(0, 0, 0, 0.1);
+  }
+
+  /* Add native-looking iOS bottom sheet dragging indicator pill */
+  .modal-bottom .modal-box::before {
+    content: '';
+    display: block;
+    width: 36px;
+    height: 4.5px;
+    background-color: color-mix(in srgb, currentColor 15%, transparent);
+    border-radius: 10px;
+    margin: 0 auto 1rem auto;
+  }
+}

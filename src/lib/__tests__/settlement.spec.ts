@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { memberBalances, settle, settleExpenses } from '../settlement'
+import { memberBalances, settle, settleExpenses, memberBalancesByCurrency, settleByCurrency } from '../settlement'
 import { toSatang } from '../money'
 
 const MEMBERS = ['a', 'b', 'c']
@@ -110,6 +110,22 @@ describe('memberBalances', () => {
     )
     expect(balances).toEqual({ a: 80, b: -50, c: -30 })
   })
+
+  it('หารแบบระบุรายการย่อย (itemized)', () => {
+    const balances = memberBalances(
+      [
+        {
+          amount: 150,
+          paidBy: 'a',
+          participants: ['a', 'b', 'c'],
+          splitType: 'itemized',
+          splitDetails: { a: 50, b: 70, c: 30 },
+        },
+      ],
+      MEMBERS,
+    )
+    expect(balances).toEqual({ a: 100, b: -70, c: -30 })
+  })
 })
 
 describe('settle', () => {
@@ -179,5 +195,31 @@ describe('settleExpenses (end-to-end)', () => {
     const total = transfers.reduce((sum, t) => sum + toSatang(t.amount), 0)
     // b และ c ต้องจ่ายรวมกัน 66.66 (33.33 + 33.33)
     expect(total).toBe(6666)
+  })
+})
+
+describe('multi-currency settlements', () => {
+  it('คำนวณแยกตามสกุลเงินถูกต้อง', () => {
+    const expenses = [
+      { amount: 3000, paidBy: 'a', participants: ['a', 'b', 'c'], currency: 'JPY' },
+      { amount: 150, paidBy: 'b', participants: ['a', 'b'], currency: 'USD' },
+      { amount: 100, paidBy: 'a', participants: ['a', 'b', 'c'] }, // default to THB
+    ]
+
+    const balances = memberBalancesByCurrency(expenses, MEMBERS)
+    expect(balances).toEqual({
+      JPY: { a: 2000, b: -1000, c: -1000 },
+      USD: { a: -75, b: 75, c: 0 },
+      THB: { a: 66.66, b: -33.33, c: -33.33 }
+    })
+
+    const transfers = settleByCurrency(balances)
+    expect(transfers.JPY).toEqual([
+      { from: 'b', to: 'a', amount: 1000 },
+      { from: 'c', to: 'a', amount: 1000 }
+    ])
+    expect(transfers.USD).toEqual([
+      { from: 'a', to: 'b', amount: 75 }
+    ])
   })
 })

@@ -4,7 +4,9 @@ import { useTransactionsStore } from '../stores/transactions'
 import { useAccountsStore } from '../stores/accounts'
 import { useBudgetsStore } from '../stores/budgets'
 import { useCategoriesStore } from '../stores/categories'
-import { addMonths, currentMonth, lastNMonths, monthLabel, monthKey } from '../lib/dates'
+import { useSavingsStore, type SavingsGoal } from '../stores/savings'
+import MoneyInput from '../components/MoneyInput.vue'
+import { addMonths, currentMonth, lastNMonths, monthLabel, monthKey, todayStr } from '../lib/dates'
 import { formatMoney } from '../lib/money'
 import { expenseByCategory, monthlyTotals, totalsByMonth } from '../lib/summary'
 import { categoryLabel } from '../lib/categories'
@@ -18,6 +20,7 @@ const store = useTransactionsStore()
 const accountsStore = useAccountsStore()
 const budgetsStore = useBudgetsStore()
 const categoriesStore = useCategoriesStore()
+const savingsStore = useSavingsStore()
 const month = ref(currentMonth())
 const { t } = useI18n()
 
@@ -68,6 +71,85 @@ function categoryMeta(categoryId: string) {
 function categoryText(categoryId: string) {
   return categoryLabel(categoryMeta(categoryId), t)
 }
+
+// ระบบเป้าหมายการออมเงิน
+const actionModalOpen = ref(false)
+const actionType = ref<'deposit' | 'withdraw'>('deposit')
+const selectedGoalId = ref('')
+const actionAmount = ref<number | null>(null)
+const selectedAccountId = ref('')
+const actionErrorMsg = ref('')
+const submittingAction = ref(false)
+
+const selectedGoal = computed(() => savingsStore.goals.find((g) => g.id === selectedGoalId.value))
+
+function getGoalPercentage(goal: SavingsGoal) {
+  if (goal.targetAmount <= 0) return 0
+  const pct = (goal.currentAmount / goal.targetAmount) * 100
+  return Math.min(100, Math.round(pct))
+}
+
+function getDaysLeftText(targetDateStr: string) {
+  const target = new Date(targetDateStr)
+  const today = new Date()
+  target.setHours(0, 0, 0, 0)
+  today.setHours(0, 0, 0, 0)
+  const diffTime = target.getTime() - today.getTime()
+  const diffDays = Math.ceil(diffTime / (1000 * 60 * 60 * 24))
+  if (diffDays < 0) {
+    return t('savings.date_passed')
+  }
+  return t('savings.days_left', { days: diffDays })
+}
+
+function openActionModal(goalId: string, type: 'deposit' | 'withdraw') {
+  selectedGoalId.value = goalId
+  actionType.value = type
+  actionAmount.value = null
+  selectedAccountId.value = accountsStore.accounts[0]?.id || ''
+  actionErrorMsg.value = ''
+  actionModalOpen.value = true
+}
+
+async function submitAction() {
+  if (!actionAmount.value || actionAmount.value <= 0) {
+    actionErrorMsg.value = t('groupDetail.amount_error')
+    return
+  }
+  const currentGoal = selectedGoal.value
+  if (!currentGoal) return
+
+  if (actionType.value === 'withdraw' && currentGoal.currentAmount < actionAmount.value) {
+    actionErrorMsg.value = 'ยอดเงินสะสมในเป้าหมายไม่เพียงพอสำหรับถอน'
+    return
+  }
+
+  submittingAction.value = true
+  try {
+    const mult = actionType.value === 'deposit' ? 1 : -1
+    await savingsStore.addFunds(selectedGoalId.value, mult * actionAmount.value)
+
+    const noteText =
+      actionType.value === 'deposit'
+        ? `ฝากเงินออม: ${currentGoal.name}`
+        : `ถอนเงินออม: ${currentGoal.name}`
+
+    await store.add({
+      type: actionType.value === 'deposit' ? 'expense' : 'income',
+      amount: actionAmount.value,
+      category: actionType.value === 'deposit' ? 'other-expense' : 'other-income',
+      note: noteText,
+      date: todayStr(),
+      accountId: selectedAccountId.value,
+    })
+
+    actionModalOpen.value = false
+  } catch (err: any) {
+    actionErrorMsg.value = err.message || 'เกิดข้อผิดพลาดในการบันทึกข้อมูล'
+  } finally {
+    submittingAction.value = false
+  }
+}
 </script>
 
 <template>
@@ -103,6 +185,56 @@ function categoryText(categoryId: string) {
             <p class="text-sm font-bold text-base-content mt-0.5">
               {{ formatMoney(accountsStore.accountBalances[acc.id] ?? acc.initialBalance) }}
             </p>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- เป้าหมายการออมเงิน -->
+    <div v-if="savingsStore.goals.length > 0" class="flex flex-col gap-2">
+      <h3 class="text-xs font-bold uppercase tracking-wider opacity-60 px-1">{{ t('savings.title') }}</h3>
+      <div class="flex gap-3 overflow-x-auto pb-1 scrollbar-none snap-x">
+        <div 
+          v-for="goal in savingsStore.goals" 
+          :key="goal.id" 
+          class="card bg-base-100 shadow-sm p-3.5 min-w-[280px] max-w-[320px] flex flex-col gap-2 snap-start border border-base-200"
+        >
+          <div class="flex justify-between items-start gap-1">
+            <div class="min-w-0 flex-1">
+              <p class="font-bold text-sm text-base-content truncate max-w-[150px]" :title="goal.name">{{ goal.name }}</p>
+              <p class="text-xxs opacity-60 mt-0.5" v-if="goal.targetDate">
+                {{ getDaysLeftText(goal.targetDate) }}
+              </p>
+            </div>
+            <div class="flex gap-1 flex-shrink-0">
+              <button 
+                type="button" 
+                class="btn btn-primary btn-xxs font-semibold font-sans px-2.5 py-1 text-xxs h-auto min-h-0"
+                @click="openActionModal(goal.id, 'deposit')"
+              >
+                {{ t('savings.deposit') }}
+              </button>
+              <button 
+                type="button" 
+                class="btn btn-outline btn-secondary btn-xxs font-semibold font-sans px-2.5 py-1 text-xxs h-auto min-h-0"
+                @click="openActionModal(goal.id, 'withdraw')"
+              >
+                {{ t('savings.withdraw') }}
+              </button>
+            </div>
+          </div>
+
+          <!-- Progress Bar & Details -->
+          <div class="flex flex-col gap-1 mt-0.5">
+            <div class="flex justify-between text-xxs font-bold opacity-80">
+              <span>{{ formatMoney(goal.currentAmount) }} / {{ formatMoney(goal.targetAmount) }}</span>
+              <span class="text-primary">{{ getGoalPercentage(goal) }}%</span>
+            </div>
+            <progress 
+              class="progress progress-primary w-full h-1.5" 
+              :value="goal.currentAmount" 
+              :max="goal.targetAmount"
+            ></progress>
           </div>
         </div>
       </div>
@@ -205,9 +337,9 @@ function categoryText(categoryId: string) {
               </div>
               <span
                 class="text-sm font-semibold"
-                :class="t.type === 'income' ? 'text-success' : 'text-error'"
+                :class="t.type === 'income' ? 'text-success' : t.type === 'transfer' ? 'text-base-content' : 'text-error'"
               >
-                {{ t.type === 'income' ? '+' : '-' }}{{ formatMoney(t.amount) }}
+                {{ t.type === 'income' ? '+' : t.type === 'transfer' ? '' : '-' }}{{ formatMoney(t.amount) }}
               </span>
             </li>
           </ul>
@@ -215,4 +347,48 @@ function categoryText(categoryId: string) {
       </div>
     </template>
   </div>
+
+  <!-- Dialog สำหรับ ฝาก/ถอน เงินออม -->
+  <dialog class="modal modal-bottom sm:modal-middle" :open="actionModalOpen">
+    <div class="modal-box font-sans max-w-sm">
+      <h3 class="mb-4 text-lg font-bold">
+        {{ actionType === 'deposit' ? t('savings.deposit_title') : t('savings.withdraw_title') }}
+      </h3>
+      
+      <div class="flex flex-col gap-3" v-if="selectedGoal">
+        <p class="text-sm font-semibold opacity-75">เป้าหมาย: {{ selectedGoal.name }}</p>
+        
+        <label class="form-control">
+          <span class="label-text mb-1">{{ t('savings.input_amount') }}</span>
+          <MoneyInput
+            v-model="actionAmount"
+            placeholder="0.00"
+            class="input input-bordered w-full font-sans"
+          />
+        </label>
+
+        <label class="form-control">
+          <span class="label-text mb-1">{{ t('transactions.col_account') }}</span>
+          <select v-model="selectedAccountId" class="select select-bordered w-full font-sans">
+            <option v-for="acc in accountsStore.accounts" :key="acc.id" :value="acc.id">
+              {{ acc.name }} ({{ formatMoney(accountsStore.accountBalances[acc.id] ?? acc.initialBalance) }})
+            </option>
+          </select>
+        </label>
+
+        <p v-if="actionErrorMsg" class="text-xs text-error font-semibold">{{ actionErrorMsg }}</p>
+
+        <div class="modal-action grid grid-cols-2 gap-2 mt-2">
+          <button type="button" class="btn btn-outline btn-sm font-sans" @click="actionModalOpen = false">
+            {{ t('common.cancel') || 'ยกเลิก' }}
+          </button>
+          <button type="button" class="btn btn-primary btn-sm font-sans" :disabled="submittingAction" @click="submitAction">
+            <span v-if="submittingAction" class="loading loading-spinner loading-xs"></span>
+            {{ t('common.save') || 'บันทึก' }}
+          </button>
+        </div>
+      </div>
+    </div>
+    <div class="modal-backdrop" @click="actionModalOpen = false"></div>
+  </dialog>
 </template>

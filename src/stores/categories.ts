@@ -95,13 +95,14 @@ export const useCategoriesStore = defineStore('categories', () => {
     type: TransactionType
   }) {
     if (!currentUid) throw new Error('ยังไม่ได้ login')
-    await addDoc(collectionRef(currentUid), {
+    const ref = await addDoc(collectionRef(currentUid), {
       label: input.label.trim(),
       icon: input.icon,
       type: input.type,
       isDefault: false,
       createdAt: Date.now(),
     })
+    return ref.id
   }
 
   async function updateCategory(

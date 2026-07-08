@@ -1,14 +1,20 @@
 <script setup lang="ts">
-import { ref, onMounted, computed } from 'vue'
+import { ref, onMounted, computed, watch } from 'vue'
 import { useRouter } from 'vue-router'
 import { useAuthStore } from '../stores/auth'
 import { useAccountsStore, type Account } from '../stores/accounts'
+import { useTransactionsStore } from '../stores/transactions'
 import { useBudgetsStore } from '../stores/budgets'
 import { useCategoriesStore } from '../stores/categories'
+import { useSavingsStore } from '../stores/savings'
 import { CATEGORY_ICON_OPTIONS, categoryLabel } from '../lib/categories'
 import type { Category, TransactionType } from '../types'
 import CategoryIcon from '../components/CategoryIcon.vue'
+import RecurringManager from '../components/RecurringManager.vue'
+import MoneyInput from '../components/MoneyInput.vue'
 import { formatMoney } from '../lib/money'
+import { isValidPromptPayId } from '../lib/promptpay'
+import { useProfileStore } from '../stores/profile'
 import { useI18n } from 'vue-i18n'
 import {
   Languages,
@@ -22,17 +28,57 @@ import {
   Plus,
   X,
   Target,
-  Shapes
+  Shapes,
+  Repeat,
+  QrCode,
 } from 'lucide-vue-next'
 
 const router = useRouter()
 const authStore = useAuthStore()
 const accountsStore = useAccountsStore()
+const transactionsStore = useTransactionsStore()
 const budgetsStore = useBudgetsStore()
 const categoriesStore = useCategoriesStore()
+const profileStore = useProfileStore()
 const { locale, t } = useI18n()
 
 const isDark = ref(false)
+
+// รายการประจำ
+const recurringModalOpen = ref(false)
+
+// PromptPay ส่วนตัว
+const promptPayInput = ref('')
+const promptPaySaving = ref(false)
+const promptPayMsg = ref('')
+const promptPayValid = computed(
+  () => !promptPayInput.value.trim() || isValidPromptPayId(promptPayInput.value),
+)
+
+watch(
+  () => profileStore.profile.promptPayId,
+  (id) => {
+    promptPayInput.value = id ?? ''
+  },
+  { immediate: true },
+)
+
+async function savePromptPay() {
+  promptPayMsg.value = ''
+  if (!promptPayValid.value) {
+    promptPayMsg.value = t('groupDetail.promptpay_invalid')
+    return
+  }
+  promptPaySaving.value = true
+  try {
+    await profileStore.setPromptPayId(promptPayInput.value.trim())
+    promptPayMsg.value = t('groupDetail.promptpay_saved')
+  } catch {
+    promptPayMsg.value = t('settings.account_save_error')
+  } finally {
+    promptPaySaving.value = false
+  }
+}
 
 onMounted(() => {
   const currentTheme = document.documentElement.getAttribute('data-theme') || localStorage.getItem('theme')
@@ -70,7 +116,7 @@ const accountFormModalOpen = ref(false)
 const editingAccountId = ref<string | null>(null)
 const accountName = ref('')
 const accountType = ref<Account['type']>('cash')
-const accountInitialBalance = ref<number>(0)
+const accountInitialBalance = ref<number | null>(0)
 const accountErrorMsg = ref('')
 
 function openAccountForm(acc?: Account) {
@@ -116,19 +162,63 @@ async function saveAccount() {
   }
 }
 
-async function deleteAccount(id: string) {
+// ── ลบกระเป๋าเงิน + ย้ายรายการเดิม ──────────────────────────────────────────
+const deleteAccountModalOpen = ref(false)
+const accountToDelete = ref<Account | null>(null)
+const reassignTargetId = ref('')
+const deletingAccount = ref(false)
+const deleteAccountError = ref('')
+
+const otherAccounts = computed(() =>
+  accountsStore.accounts.filter((a) => a.id !== accountToDelete.value?.id),
+)
+
+const affectedTxCount = computed(() => {
+  if (!accountToDelete.value) return 0
+  const firstId = accountsStore.accounts[0]?.id ?? ''
+  return transactionsStore.countForAccount(accountToDelete.value.id, firstId)
+})
+
+function openDeleteAccount(acc: Account) {
   if (accountsStore.accounts.length <= 1) {
-    alert('ต้องมีบัญชีอย่างน้อย 1 บัญชีในระบบ')
+    alert(t('settings.account_min_one'))
     return
   }
-  if (confirm('คุณแน่ใจว่าต้องการลบกระเป๋าเงินนี้? (ยอดเงินคำนวณจะอัปเดตใหม่)')) {
-    await accountsStore.deleteAccount(id)
+  accountToDelete.value = acc
+  reassignTargetId.value =
+    accountsStore.accounts.find((a) => a.id !== acc.id)?.id ?? ''
+  deleteAccountError.value = ''
+  deleteAccountModalOpen.value = true
+}
+
+async function confirmDeleteAccount() {
+  const acc = accountToDelete.value
+  if (!acc) return
+  deleteAccountError.value = ''
+  deletingAccount.value = true
+  try {
+    // ย้ายรายการที่ผูกกับบัญชีนี้ไปบัญชีปลายทางก่อน แล้วค่อยลบบัญชี
+    if (affectedTxCount.value > 0) {
+      if (!reassignTargetId.value) {
+        deleteAccountError.value = t('settings.account_pick_target')
+        return
+      }
+      const firstId = accountsStore.accounts[0]?.id ?? ''
+      await transactionsStore.reassignAccount(acc.id, reassignTargetId.value, firstId)
+    }
+    await accountsStore.deleteAccount(acc.id)
+    deleteAccountModalOpen.value = false
+    accountToDelete.value = null
+  } catch (err: any) {
+    deleteAccountError.value = err?.message || t('settings.account_save_error')
+  } finally {
+    deletingAccount.value = false
   }
 }
 
 // Manage Budgets Modal State
 const budgetsModalOpen = ref(false)
-const budgetValues = ref<Record<string, number>>({})
+const budgetValues = ref<Record<string, number | null>>({})
 const categoriesModalOpen = ref(false)
 const categoryFormModalOpen = ref(false)
 const editingCategoryId = ref<string | null>(null)
@@ -228,6 +318,72 @@ async function deleteCategory(id: string) {
 
 function categoryText(categoryItem: Category) {
   return categoryLabel(categoryItem, t)
+}
+
+// จัดการเป้าหมายการออมเงิน
+const savingsStore = useSavingsStore()
+const savingsModalOpen = ref(false)
+const savingsFormModalOpen = ref(false)
+
+const editingGoalId = ref<string | null>(null)
+const goalName = ref('')
+const goalTargetAmount = ref<number | null>(null)
+const goalTargetDate = ref('')
+const goalCurrentAmount = ref<number | null>(null)
+const goalErrorMsg = ref('')
+
+function openGoalForm(goal?: any) {
+  goalErrorMsg.value = ''
+  if (goal) {
+    editingGoalId.value = goal.id
+    goalName.value = goal.name
+    goalTargetAmount.value = goal.targetAmount
+    goalTargetDate.value = goal.targetDate || ''
+    goalCurrentAmount.value = goal.currentAmount
+  } else {
+    editingGoalId.value = null
+    goalName.value = ''
+    goalTargetAmount.value = null
+    goalTargetDate.value = ''
+    goalCurrentAmount.value = 0
+  }
+  savingsFormModalOpen.value = true
+}
+
+async function saveGoal() {
+  goalErrorMsg.value = ''
+  if (!goalName.value.trim()) {
+    goalErrorMsg.value = 'กรุณาใส่ชื่อเป้าหมาย'
+    return
+  }
+  if (!goalTargetAmount.value || goalTargetAmount.value <= 0) {
+    goalErrorMsg.value = 'กรุณากรอกจำนวนเงินเป้าหมายที่ถูกต้อง'
+    return
+  }
+
+  const payload = {
+    name: goalName.value.trim(),
+    targetAmount: goalTargetAmount.value,
+    targetDate: goalTargetDate.value || undefined,
+    currentAmount: goalCurrentAmount.value || 0,
+  }
+
+  try {
+    if (editingGoalId.value) {
+      await savingsStore.updateGoal(editingGoalId.value, payload)
+    } else {
+      await savingsStore.addGoal(payload)
+    }
+    savingsFormModalOpen.value = false
+  } catch (err: any) {
+    goalErrorMsg.value = err.message || 'บันทึกไม่สำเร็จ'
+  }
+}
+
+async function removeGoal(id: string) {
+  if (confirm(t('savings.delete_confirm'))) {
+    await savingsStore.deleteGoal(id)
+  }
 }
 </script>
 
@@ -357,6 +513,67 @@ function categoryText(categoryItem: Category) {
         </button>
       </div>
     </div>
+    <!-- Recurring Transactions Section -->
+    <div class="card bg-base-100 shadow-sm border border-base-200">
+      <div class="card-body p-4 gap-3">
+        <h3 class="text-xs font-semibold uppercase opacity-60 flex items-center gap-2">
+          <Repeat class="w-4 h-4" />
+          {{ t('recurring.title') }}
+        </h3>
+        <button
+          class="btn btn-sm btn-outline btn-primary font-sans w-full flex items-center gap-1.5 justify-center"
+          @click="recurringModalOpen = true"
+        >
+          <Repeat class="w-4 h-4" />
+          {{ t('recurring.manage') }}
+        </button>
+      </div>
+    </div>
+
+    <!-- Savings Goals Section -->
+    <div class="card bg-base-100 shadow-sm border border-base-200">
+      <div class="card-body p-4 gap-3">
+        <h3 class="text-xs font-semibold uppercase opacity-60 flex items-center gap-2">
+          <Target class="w-4 h-4" />
+          {{ t('savings.title') }}
+        </h3>
+        <button
+          class="btn btn-sm btn-outline btn-primary font-sans w-full flex items-center gap-1.5 justify-center"
+          @click="savingsModalOpen = true"
+        >
+          <Target class="w-4 h-4" />
+          {{ t('savings.title') }}
+        </button>
+      </div>
+    </div>
+
+    <!-- PromptPay Section -->
+    <div class="card bg-base-100 shadow-sm border border-base-200">
+      <div class="card-body p-4 gap-3">
+        <h3 class="text-xs font-semibold uppercase opacity-60 flex items-center gap-2">
+          <QrCode class="w-4 h-4" />
+          {{ t('settings.promptpay_section') }}
+        </h3>
+        <form class="flex gap-2" @submit.prevent="savePromptPay">
+          <input
+            v-model="promptPayInput"
+            type="text"
+            inputmode="numeric"
+            :placeholder="t('groupDetail.promptpay_placeholder')"
+            class="input input-bordered input-sm flex-1 font-sans"
+            :class="{ 'input-error': !promptPayValid }"
+          />
+          <button type="submit" class="btn btn-primary btn-sm font-sans" :disabled="promptPaySaving">
+            <span v-if="promptPaySaving" class="loading loading-spinner loading-xs"></span>
+            {{ t('transactions.save') }}
+          </button>
+        </form>
+        <p v-if="promptPayMsg" class="text-xs font-sans" :class="promptPayValid ? 'text-success' : 'text-error'">
+          {{ promptPayMsg }}
+        </p>
+        <p class="text-xs opacity-50 font-sans">{{ t('settings.promptpay_info') }}</p>
+      </div>
+    </div>
 
     <!-- App Info Card -->
     <div class="card bg-base-100 shadow-sm border border-base-200">
@@ -414,7 +631,7 @@ function categoryText(categoryItem: Category) {
               <button class="btn btn-circle btn-ghost btn-xs text-info" @click="openAccountForm(acc)">
                 <Pencil class="w-3.5 h-3.5" />
               </button>
-              <button class="btn btn-circle btn-ghost btn-xs text-error" @click="deleteAccount(acc.id)">
+              <button class="btn btn-circle btn-ghost btn-xs text-error" @click="openDeleteAccount(acc)">
                 <Trash2 class="w-3.5 h-3.5" />
               </button>
             </div>
@@ -459,10 +676,8 @@ function categoryText(categoryItem: Category) {
 
           <label class="form-control">
             <span class="label-text mb-1">ยอดเงินตั้งต้น (บาท)</span>
-            <input
-              v-model.number="accountInitialBalance"
-              type="number"
-              inputmode="decimal"
+            <MoneyInput
+              v-model="accountInitialBalance"
               placeholder="0.00"
               class="input input-bordered w-full font-sans"
             />
@@ -479,6 +694,48 @@ function categoryText(categoryItem: Category) {
         </div>
       </div>
       <div class="modal-backdrop" @click="accountFormModalOpen = false"></div>
+    </dialog>
+
+    <!-- โมดัล ยืนยันลบกระเป๋าเงิน + เลือกย้ายรายการ -->
+    <dialog class="modal modal-bottom sm:modal-middle" :open="deleteAccountModalOpen">
+      <div class="modal-box font-sans max-w-sm">
+        <h3 class="mb-2 text-lg font-bold">
+          {{ t('settings.delete_account_title') }}
+        </h3>
+        <p class="text-sm opacity-70 mb-4">
+          {{ t('settings.delete_account_desc', { name: accountToDelete?.name ?? '' }) }}
+        </p>
+
+        <div v-if="affectedTxCount > 0" class="flex flex-col gap-2">
+          <div class="alert alert-warning text-sm py-2">
+            {{ t('settings.delete_account_has_tx', { count: affectedTxCount }) }}
+          </div>
+          <label class="form-control">
+            <span class="label-text mb-1">{{ t('settings.delete_account_move_to') }}</span>
+            <select v-model="reassignTargetId" class="select select-bordered w-full">
+              <option v-for="a in otherAccounts" :key="a.id" :value="a.id">
+                {{ a.name }}
+              </option>
+            </select>
+          </label>
+        </div>
+        <p v-else class="text-sm opacity-70">
+          {{ t('settings.delete_account_no_tx') }}
+        </p>
+
+        <p v-if="deleteAccountError" class="mt-2 text-sm text-error">{{ deleteAccountError }}</p>
+
+        <div class="modal-action">
+          <button class="btn btn-ghost" @click="deleteAccountModalOpen = false">
+            {{ t('groupDetail.cancel') }}
+          </button>
+          <button class="btn btn-error text-white" :disabled="deletingAccount" @click="confirmDeleteAccount">
+            <span v-if="deletingAccount" class="loading loading-spinner loading-sm"></span>
+            {{ t('settings.delete_account_confirm') }}
+          </button>
+        </div>
+      </div>
+      <div class="modal-backdrop" @click="deleteAccountModalOpen = false"></div>
     </dialog>
 
     <!-- โมดัล ตั้งงบประมาณ (Budgets Modal) -->
@@ -499,10 +756,8 @@ function categoryText(categoryItem: Category) {
               {{ t('groupDetail.split_total') }} (รวมทุกหมวด)
             </span>
             <div class="flex items-center gap-1">
-              <input
-                v-model.number="budgetValues['total']"
-                type="number"
-                inputmode="decimal"
+              <MoneyInput
+                v-model="budgetValues['total']"
                 placeholder="ไม่ระบุ"
                 class="input input-bordered input-sm w-28 text-right font-sans"
               />
@@ -523,10 +778,8 @@ function categoryText(categoryItem: Category) {
               {{ categoryText(cat) }}
             </span>
             <div class="flex items-center gap-1">
-              <input
-                v-model.number="budgetValues[cat.id]"
-                type="number"
-                inputmode="decimal"
+              <MoneyInput
+                v-model="budgetValues[cat.id]"
                 placeholder="ไม่ระบุ"
                 class="input input-bordered input-sm w-28 text-right font-sans"
               />
@@ -651,6 +904,127 @@ function categoryText(categoryItem: Category) {
         </div>
       </div>
       <div class="modal-backdrop" @click="categoryFormModalOpen = false"></div>
+    </dialog>
+
+    <RecurringManager :open="recurringModalOpen" @close="recurringModalOpen = false" />
+
+    <!-- โมดัล รายชื่อเป้าหมายการออมเงิน -->
+    <dialog class="modal modal-bottom sm:modal-middle" :open="savingsModalOpen">
+      <div class="modal-box font-sans max-w-md">
+        <div class="flex justify-between items-center mb-4">
+          <h3 class="text-lg font-bold">{{ t('savings.title') }}</h3>
+          <button 
+            type="button" 
+            class="btn btn-sm btn-primary font-sans"
+            @click="openGoalForm()"
+          >
+            {{ t('savings.add_goal') }}
+          </button>
+        </div>
+
+        <div v-if="savingsStore.goals.length === 0" class="py-8 text-center text-sm opacity-60">
+          {{ t('savings.no_goals') }}
+        </div>
+        
+        <ul v-else class="flex flex-col gap-3 max-h-[300px] overflow-y-auto pr-1">
+          <li 
+            v-for="goal in savingsStore.goals" 
+            :key="goal.id" 
+            class="p-3 rounded-lg border border-base-200 bg-base-200/50 flex flex-col gap-1.5"
+          >
+            <div class="flex items-center justify-between gap-2">
+              <span class="font-bold text-sm truncate flex-1">{{ goal.name }}</span>
+              <div class="flex gap-1.5 flex-shrink-0">
+                <button type="button" class="btn btn-ghost btn-circle btn-xs text-info" @click="openGoalForm(goal)">
+                  <Pencil class="w-3.5 h-3.5" />
+                </button>
+                <button type="button" class="btn btn-ghost btn-circle btn-xs text-error" @click="removeGoal(goal.id)">
+                  <Trash2 class="w-3.5 h-3.5" />
+                </button>
+              </div>
+            </div>
+            
+            <div class="flex justify-between text-xs opacity-85 font-semibold">
+              <span>{{ formatMoney(goal.currentAmount) }} / {{ formatMoney(goal.targetAmount) }}</span>
+              <span class="text-primary">
+                {{ Math.min(100, Math.round((goal.currentAmount / goal.targetAmount) * 100)) }}%
+              </span>
+            </div>
+            <progress 
+              class="progress progress-primary w-full h-2" 
+              :value="goal.currentAmount" 
+              :max="goal.targetAmount"
+            ></progress>
+          </li>
+        </ul>
+
+        <div class="modal-action">
+          <button type="button" class="btn btn-sm font-sans" @click="savingsModalOpen = false">
+            {{ t('groupDetail.cancel') || 'ปิด' }}
+          </button>
+        </div>
+      </div>
+      <div class="modal-backdrop" @click="savingsModalOpen = false"></div>
+    </dialog>
+
+    <!-- โมดัล ฟอร์มสร้าง/แก้ไขเป้าหมายการออมเงิน -->
+    <dialog class="modal modal-bottom sm:modal-middle" :open="savingsFormModalOpen">
+      <div class="modal-box font-sans max-w-sm">
+        <h3 class="mb-4 text-lg font-bold">
+          {{ editingGoalId ? t('savings.edit_goal') : t('savings.add_goal') }}
+        </h3>
+
+        <div class="flex flex-col gap-3">
+          <label class="form-control">
+            <span class="label-text mb-1">{{ t('savings.goal_name') }}</span>
+            <input
+              v-model="goalName"
+              type="text"
+              :placeholder="t('savings.goal_name_placeholder')"
+              class="input input-bordered w-full font-sans"
+            />
+          </label>
+
+          <label class="form-control">
+            <span class="label-text mb-1">{{ t('savings.target_amount') }}</span>
+            <MoneyInput
+              v-model="goalTargetAmount"
+              placeholder="0.00"
+              class="input input-bordered w-full font-sans"
+            />
+          </label>
+
+          <label class="form-control">
+            <span class="label-text mb-1">{{ t('savings.target_date') }}</span>
+            <input
+              v-model="goalTargetDate"
+              type="date"
+              class="input input-bordered w-full font-sans"
+            />
+          </label>
+
+          <label class="form-control" v-if="editingGoalId">
+            <span class="label-text mb-1">{{ t('savings.current_amount') }}</span>
+            <MoneyInput
+              v-model="goalCurrentAmount"
+              placeholder="0.00"
+              class="input input-bordered w-full font-sans"
+            />
+          </label>
+
+          <p v-if="goalErrorMsg" class="text-xs text-error font-semibold">{{ goalErrorMsg }}</p>
+        </div>
+
+        <div class="modal-action">
+          <button type="button" class="btn btn-ghost font-sans btn-sm" @click="savingsFormModalOpen = false">
+            {{ t('groupDetail.cancel') }}
+          </button>
+          <button type="button" class="btn btn-primary font-sans btn-sm" @click="saveGoal">
+            {{ t('groupDetail.save') }}
+          </button>
+        </div>
+      </div>
+      <div class="modal-backdrop" @click="savingsFormModalOpen = false"></div>
     </dialog>
   </div>
 </template>

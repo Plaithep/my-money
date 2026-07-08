@@ -10,6 +10,10 @@ export default defineConfig({
     vue(),
     tailwindcss(),
     VitePWA({
+      // ใช้ injectManifest เพื่อเขียน service worker เอง (รองรับ Web Share Target)
+      strategies: 'injectManifest',
+      srcDir: 'src',
+      filename: 'sw.ts',
       registerType: 'autoUpdate',
       includeAssets: ['favicon.svg'],
       manifest: {
@@ -26,11 +30,18 @@ export default defineConfig({
           { src: 'pwa-512x512.png', sizes: '512x512', type: 'image/png' },
           { src: 'pwa-512x512.png', sizes: '512x512', type: 'image/png', purpose: 'maskable' },
         ],
+        // รับรูปสลิปที่ผู้ใช้กด "แชร์" จากแอปธนาคาร -> เปิดฟอร์มเพิ่มรายการ + สแกนอัตโนมัติ
+        share_target: {
+          action: '/share-target',
+          method: 'POST',
+          enctype: 'multipart/form-data',
+          params: {
+            files: [{ name: 'slip', accept: ['image/*'] }],
+          },
+        },
       },
-      workbox: {
+      injectManifest: {
         globPatterns: ['**/*.{js,css,html,svg,png,ico,woff2}'],
-        // เส้นทาง /__/auth ของ Firebase Auth ต้องไม่ถูก service worker ดักไว้
-        navigateFallbackDenylist: [/^\/__\//],
       },
     }),
   ],

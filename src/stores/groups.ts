@@ -18,10 +18,12 @@ import {
 import { db } from '../firebase'
 import { normalizeEmail } from '../lib/email'
 import { useAuthStore } from './auth'
-import type { Group, GroupExpense } from '../types'
+import { useProfileStore } from './profile'
+import type { Group, GroupExpense, GroupMemberInfo } from '../types'
 
 export const useGroupsStore = defineStore('groups', () => {
   const authStore = useAuthStore()
+  const profileStore = useProfileStore()
 
   /** กลุ่มที่เราเป็นสมาชิกแล้ว */
   const groups = ref<Group[]>([])
@@ -48,6 +50,13 @@ export const useGroupsStore = defineStore('groups', () => {
       email: user.email ? normalizeEmail(user.email) : '',
       name: user.displayName || user.email || 'ผู้ใช้',
     }
+  }
+
+  /** ข้อมูลสมาชิกของเราเอง พร้อม PromptPay จากโปรไฟล์ (ถ้ามี) */
+  function myMemberInfo(): GroupMemberInfo {
+    const { email, name } = me()
+    const promptPayId = profileStore.profile.promptPayId?.trim()
+    return { name, email, ...(promptPayId ? { promptPayId } : {}) }
   }
 
   function toGroup(id: string, data: Record<string, unknown>): Group {
@@ -145,7 +154,7 @@ export const useGroupsStore = defineStore('groups', () => {
 
   /** สร้างกลุ่ม: เราเป็นสมาชิกคนแรก แล้วส่งคำเชิญตาม email ที่ใส่มา */
   async function createGroup(name: string, inviteEmails: string[]): Promise<string> {
-    const { uid, email, name: myName } = me()
+    const { uid, email } = me()
     const invites = [...new Set(inviteEmails.map(normalizeEmail))].filter(
       (e) => e && e !== email,
     )
@@ -153,7 +162,7 @@ export const useGroupsStore = defineStore('groups', () => {
       name,
       ownerUid: uid,
       memberUids: [uid],
-      members: { [uid]: { name: myName, email } },
+      members: { [uid]: myMemberInfo() },
       invites,
       createdAt: Date.now(),
     })
@@ -174,11 +183,19 @@ export const useGroupsStore = defineStore('groups', () => {
 
   /** ตอบรับคำเชิญ: ย้ายตัวเองจาก invites เข้า members */
   async function acceptInvite(groupId: string) {
-    const { uid, email, name } = me()
+    const { uid, email } = me()
     await updateDoc(doc(db, 'groups', groupId), {
       invites: arrayRemove(email),
       memberUids: arrayUnion(uid),
-      [`members.${uid}`]: { name, email },
+      [`members.${uid}`]: myMemberInfo(),
+    })
+  }
+
+  /** ตั้ง/แก้ PromptPay ID ของตัวเองในกลุ่มนี้ */
+  async function setMyPromptPay(groupId: string, promptPayId: string) {
+    const { uid } = me()
+    await updateDoc(doc(db, 'groups', groupId), {
+      [`members.${uid}.promptPayId`]: promptPayId.trim(),
     })
   }
 
@@ -239,6 +256,9 @@ export const useGroupsStore = defineStore('groups', () => {
     if (expense.imageData === undefined) {
       updateData.imageData = deleteField()
     }
+    if (expense.items === undefined) {
+      updateData.items = deleteField()
+    }
     await updateDoc(
       doc(db, 'groups', groupId, 'expenses', expenseId),
       updateData,
@@ -259,6 +279,7 @@ export const useGroupsStore = defineStore('groups', () => {
     invite,
     cancelInvite,
     acceptInvite,
+    setMyPromptPay,
     declineInvite,
     leaveGroup,
     deleteGroup,

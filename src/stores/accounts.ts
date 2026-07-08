@@ -13,6 +13,7 @@ import {
   type Unsubscribe,
 } from 'firebase/firestore'
 import { db } from '../firebase'
+import { fromSatang, toSatang } from '../lib/money'
 import { useAuthStore } from './auth'
 import { useTransactionsStore } from './transactions'
 
@@ -122,26 +123,38 @@ export const useAccountsStore = defineStore('accounts', () => {
   }
 
   // คำนวณยอดคงเหลือของแต่ละบัญชีแบบไดนามิกจากรายการธุรกรรม
+  // คำนวณเป็นสตางค์ (integer) ทั้งหมดเพื่อเลี่ยง floating point error
   const accountBalances = computed(() => {
-    const balances: Record<string, number> = {}
-    
+    const satang: Record<string, number> = {}
+
     // ตั้งค่าตามยอดเงินเริ่มต้น
     accounts.value.forEach((acc) => {
-      balances[acc.id] = acc.initialBalance
+      satang[acc.id] = toSatang(acc.initialBalance)
     })
 
     // คำนวณบวก/ลบ จากธุรกรรมส่วนตัว
+    const firstId = accounts.value[0]?.id ?? ''
     transactionsStore.items.forEach((tx) => {
-      const accId = tx.accountId || (accounts.value[0]?.id ?? '')
-      if (accId) {
-        if (tx.type === 'income') {
-          balances[accId] = (balances[accId] || 0) + tx.amount
-        } else if (tx.type === 'expense') {
-          balances[accId] = (balances[accId] || 0) - tx.amount
+      const delta = toSatang(tx.amount)
+      const accId = tx.accountId || firstId
+      if (tx.type === 'transfer') {
+        // โอนระหว่างกระเป๋า: เงินออกจากต้นทาง เข้าปลายทาง
+        if (accId) satang[accId] = (satang[accId] || 0) - delta
+        if (tx.toAccountId) {
+          satang[tx.toAccountId] = (satang[tx.toAccountId] || 0) + delta
         }
+        return
+      }
+      if (!accId) return
+      if (tx.type === 'income') {
+        satang[accId] = (satang[accId] || 0) + delta
+      } else if (tx.type === 'expense') {
+        satang[accId] = (satang[accId] || 0) - delta
       }
     })
 
+    const balances: Record<string, number> = {}
+    for (const [id, value] of Object.entries(satang)) balances[id] = fromSatang(value)
     return balances
   })
 

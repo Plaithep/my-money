@@ -1,5 +1,15 @@
 import { describe, expect, it } from 'vitest'
-import { formatMoney, fromSatang, roundSatang, splitEqually, toSatang } from '../money'
+import {
+  formatMoney,
+  fromSatang,
+  money,
+  moneyToBaht,
+  roundSatang,
+  splitByRatios,
+  splitEqually,
+  sumBaht,
+  toSatang,
+} from '../money'
 
 describe('roundSatang', () => {
   it('ปัดเป็นทศนิยม 2 ตำแหน่ง', () => {
@@ -57,5 +67,41 @@ describe('formatMoney', () => {
     const result = formatMoney(1234.5)
     expect(result).toContain('1,234.50')
     expect(result).toContain('฿')
+  })
+})
+
+describe('sumBaht', () => {
+  it('บวกยอดทศนิยมแบบไม่มี float error', () => {
+    expect(sumBaht([0.1, 0.2])).toBe(0.3)
+    expect(sumBaht([19.99, 0.01, 80])).toBe(100)
+    expect(sumBaht([])).toBe(0)
+  })
+})
+
+describe('money / moneyToBaht', () => {
+  it('สร้างและอ่านค่ากลับได้ตรง', () => {
+    expect(moneyToBaht(money(123.45))).toBe(123.45)
+    expect(moneyToBaht(money('0.29'))).toBe(0.29)
+  })
+})
+
+describe('splitByRatios', () => {
+  it('หารตามสัดส่วน 2:5:3 ของ 100 บาท', () => {
+    expect(splitByRatios(100, [2, 5, 3])).toEqual([20, 50, 30])
+  })
+
+  it('กระจายเศษสตางค์ให้ผลรวมเท่ายอดเต็ม', () => {
+    const shares = splitByRatios(100, [1, 1, 1])
+    expect(shares).toEqual([33.34, 33.33, 33.33])
+    expect(sumBaht(shares)).toBe(100)
+  })
+
+  it('เปอร์เซ็นต์ 34:33:33 รวมได้ 100 พอดี', () => {
+    const shares = splitByRatios(100, [34, 33, 33])
+    expect(sumBaht(shares)).toBe(100)
+  })
+
+  it('ทุก ratio เป็น 0 คืนศูนย์ทั้งหมด', () => {
+    expect(splitByRatios(100, [0, 0, 0])).toEqual([0, 0, 0])
   })
 })

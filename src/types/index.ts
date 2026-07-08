@@ -1,8 +1,10 @@
 export type TransactionType = 'income' | 'expense'
+/** ประเภทของรายการ รวม transfer (โอนระหว่างกระเป๋า) ที่ไม่ใช่รายรับ/รายจ่าย */
+export type EntryType = TransactionType | 'transfer'
 
 export interface Transaction {
   id: string
-  type: TransactionType
+  type: EntryType
   amount: number
   category: string
   note: string
@@ -13,7 +15,12 @@ export interface Transaction {
   createdAt: number
   /** รูปสลิป/ใบเสร็จ เก็บเป็น JPEG data URL ขนาดย่อแล้ว */
   imageData?: string
+  /** กระเป๋าต้นทาง (สำหรับ transfer คือกระเป๋าที่เงินออก) */
   accountId?: string
+  /** กระเป๋าปลายทาง (ใช้เฉพาะ type = 'transfer') */
+  toAccountId?: string
+  /** แท็กระบุเพิ่มเติมของรายการ */
+  tags?: string[]
 }
 
 export interface Category {
@@ -28,6 +35,32 @@ export interface Category {
 export interface GroupMemberInfo {
   name: string
   email: string
+  /** PromptPay ID (เบอร์/บัตรปชช/e-wallet) สำหรับสร้าง QR รับเงินคืนหนี้ */
+  promptPayId?: string
+}
+
+/** โปรไฟล์ส่วนตัวของผู้ใช้ (users/{uid}/meta/profile) */
+export interface UserProfile {
+  promptPayId?: string
+}
+
+export type RecurringFrequency = 'daily' | 'weekly' | 'monthly' | 'yearly'
+
+/** เทมเพลตรายการประจำ (users/{uid}/recurring/{id}) */
+export interface RecurringRule {
+  id: string
+  type: TransactionType
+  amount: number
+  category: string
+  note: string
+  accountId?: string
+  frequency: RecurringFrequency
+  interval: number
+  /** วันครบกำหนดครั้งถัดไป 'YYYY-MM-DD' */
+  nextRun: string
+  /** วันสิ้นสุด (ไม่บังคับ) */
+  endDate?: string
+  createdAt: number
 }
 
 export interface Group {
@@ -43,6 +76,13 @@ export interface Group {
   createdAt: number
 }
 
+export interface GroupExpenseItem {
+  name: string
+  price: number
+  categoryId: string
+  participants: string[]
+}
+
 export interface GroupExpense {
   id: string
   description: string
@@ -55,10 +95,12 @@ export interface GroupExpense {
   date: string
   createdAt: number
   category?: string
-  splitType?: 'equal' | 'amount' | 'percentage' | 'share'
+  splitType?: 'equal' | 'amount' | 'percentage' | 'share' | 'itemized'
   splitDetails?: Record<string, number>
   isSettlement?: boolean
   imageData?: string
+  items?: GroupExpenseItem[]
+  currency?: string
 }
 
 /** รายการโอนเพื่อเคลียร์หนี้: from จ่ายให้ to จำนวน amount บาท */

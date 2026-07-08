@@ -1,36 +1,63 @@
 rules_version = '2';
 service cloud.firestore {
   match /databases/{database}/documents {
-    // ข้อมูลส่วนตัวของแต่ละ user (ธุรกรรมรายรับรายจ่าย)
+    // ข้อมูลส่วนตัวของแต่ละ user (ธุรกรรม, บัญชี, งบประมาณ, หมวดหมู่)
     match /users/{uid}/{document=**} {
       allow read, write: if request.auth != null && request.auth.uid == uid;
     }
 
     // กลุ่มหารค่าใช้จ่ายแบบแชร์ระหว่าง user
     match /groups/{groupId} {
+      function isSignedIn() {
+        return request.auth != null;
+      }
       function isMember() {
-        return request.auth != null && request.auth.uid in resource.data.memberUids;
+        return isSignedIn() && request.auth.uid in resource.data.memberUids;
+      }
+      function myEmail() {
+        return request.auth.token.email;
       }
       function isInvited() {
-        return request.auth != null
-          && request.auth.token.email != null
-          && request.auth.token.email in resource.data.invites;
+        return isSignedIn() && myEmail() != null && myEmail() in resource.data.invites;
+      }
+      // ห้ามเปลี่ยนเจ้าของกลุ่มผ่านการ update ไม่ว่ากรณีใด
+      function ownerUnchanged() {
+        return request.resource.data.ownerUid == resource.data.ownerUid;
+      }
+      // คนที่ถูกเชิญ (ยังไม่เป็นสมาชิก) แก้ได้เฉพาะการตอบรับ/ปฏิเสธคำเชิญของตัวเอง:
+      // - แตะได้แค่ field invites / memberUids / members
+      // - ห้ามถอดสมาชิกเดิมออก (ต้องมีสมาชิกเดิมครบ)
+      // - อีเมลตัวเองต้องหลุดจากรายการเชิญ (ตอบรับหรือปฏิเสธก็ตาม)
+      function invitedSelfUpdate() {
+        let affected = request.resource.data.diff(resource.data).affectedKeys();
+        // memberUids ใหม่ต้องเป็น "สมาชิกเดิมทั้งหมด" และเพิ่มได้แค่ตัวเองเท่านั้น
+        // (hasAll = ไม่ถอดใครออก, hasOnly(old + me) = ไม่แอบใส่ uid คนอื่น)
+        return ownerUnchanged()
+          && affected.hasOnly(['invites', 'memberUids', 'members'])
+          && request.resource.data.memberUids.hasAll(resource.data.memberUids)
+          && request.resource.data.memberUids.hasOnly(
+            resource.data.memberUids.concat([request.auth.uid])
+          )
+          && !(myEmail() in request.resource.data.invites);
       }
 
-      // สร้างกลุ่ม: ต้องตั้งตัวเองเป็นเจ้าของและสมาชิกคนเดียวตอนเริ่ม
-      allow create: if request.auth != null
+      // สร้างกลุ่ม: ต้องตั้งตัวเองเป็นเจ้าของและเป็นสมาชิกคนเดียวตอนเริ่ม
+      allow create: if isSignedIn()
         && request.resource.data.ownerUid == request.auth.uid
         && request.resource.data.memberUids == [request.auth.uid];
 
-      // สมาชิกอ่าน/แก้ได้ ผู้ถูกเชิญอ่านและแก้ได้ (เพื่อตอบรับ/ปฏิเสธคำเชิญ)
-      allow read, update: if isMember() || isInvited();
+      // อ่านได้: สมาชิก หรือผู้ถูกเชิญ
+      allow read: if isMember() || isInvited();
+
+      // แก้ไข: สมาชิกแก้ได้แต่ห้ามเปลี่ยนเจ้าของ / ผู้ถูกเชิญแก้ได้แค่ตอบรับ-ปฏิเสธ
+      allow update: if (isMember() && ownerUnchanged()) || (isInvited() && invitedSelfUpdate());
 
       // ลบกลุ่มได้เฉพาะเจ้าของ
-      allow delete: if request.auth != null && resource.data.ownerUid == request.auth.uid;
+      allow delete: if isSignedIn() && resource.data.ownerUid == request.auth.uid;
 
-      // ค่าใช้จ่ายในกลุ่ม: สมาชิกเท่านั้น
+      // ค่าใช้จ่ายในกลุ่ม: เฉพาะสมาชิกของกลุ่มเท่านั้น
       match /expenses/{expenseId} {
-        allow read, write: if request.auth != null
+        allow read, write: if isSignedIn()
           && request.auth.uid in get(/databases/$(database)/documents/groups/$(groupId)).data.memberUids;
       }
     }
