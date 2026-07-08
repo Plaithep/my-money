@@ -9,6 +9,7 @@ interface ImportMetaEnv {
   readonly VITE_FIREBASE_APP_ID: string
   /** reCAPTCHA v3 site key สำหรับ App Check (ไม่บังคับ) */
   readonly VITE_FIREBASE_APPCHECK_SITE_KEY?: string
+  readonly VITE_FIREBASE_FUNCTIONS_REGION?: string
 }
 
 interface ImportMeta {

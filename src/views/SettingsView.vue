@@ -4,7 +4,9 @@ import { useRouter } from 'vue-router'
 import { useAuthStore } from '../stores/auth'
 import { useAccountsStore, type Account } from '../stores/accounts'
 import { useBudgetsStore } from '../stores/budgets'
-import { categoriesOf } from '../lib/categories'
+import { useCategoriesStore } from '../stores/categories'
+import { CATEGORY_ICON_OPTIONS, categoryLabel } from '../lib/categories'
+import type { Category, TransactionType } from '../types'
 import CategoryIcon from '../components/CategoryIcon.vue'
 import { formatMoney } from '../lib/money'
 import { useI18n } from 'vue-i18n'
@@ -19,13 +21,15 @@ import {
   Trash2,
   Plus,
   X,
-  Target
+  Target,
+  Shapes
 } from 'lucide-vue-next'
 
 const router = useRouter()
 const authStore = useAuthStore()
 const accountsStore = useAccountsStore()
 const budgetsStore = useBudgetsStore()
+const categoriesStore = useCategoriesStore()
 const { locale, t } = useI18n()
 
 const isDark = ref(false)
@@ -125,6 +129,13 @@ async function deleteAccount(id: string) {
 // Manage Budgets Modal State
 const budgetsModalOpen = ref(false)
 const budgetValues = ref<Record<string, number>>({})
+const categoriesModalOpen = ref(false)
+const categoryFormModalOpen = ref(false)
+const editingCategoryId = ref<string | null>(null)
+const categoryName = ref('')
+const categoryType = ref<TransactionType>('expense')
+const categoryIcon = ref<(typeof CATEGORY_ICON_OPTIONS)[number]>('Box')
+const categoryErrorMsg = ref('')
 
 function openBudgetsModal() {
   budgetValues.value = {}
@@ -146,7 +157,7 @@ async function saveBudgets() {
     }
 
     // บันทึกแยกหมวดหมู่
-    for (const cat of categoriesOf('expense')) {
+    for (const cat of categoriesStore.expenseCategories) {
       const val = budgetValues.value[cat.id]
       if (val && val > 0) {
         await budgetsStore.setBudget(cat.id, val)
@@ -158,6 +169,65 @@ async function saveBudgets() {
   } catch (err: any) {
     alert('บันทึกงบประมาณไม่สำเร็จ: ' + err.message)
   }
+}
+
+function openCategoryForm(categoryItem?: Category) {
+  categoryErrorMsg.value = ''
+  if (categoryItem) {
+    editingCategoryId.value = categoryItem.id
+    categoryName.value = categoryItem.label.startsWith('categories.')
+      ? categoryLabel(categoryItem, t)
+      : categoryItem.label
+    categoryType.value = categoryItem.type
+    categoryIcon.value = CATEGORY_ICON_OPTIONS.includes(categoryItem.icon as (typeof CATEGORY_ICON_OPTIONS)[number])
+      ? (categoryItem.icon as (typeof CATEGORY_ICON_OPTIONS)[number])
+      : 'Box'
+  } else {
+    editingCategoryId.value = null
+    categoryName.value = ''
+    categoryType.value = 'expense'
+    categoryIcon.value = 'Box'
+  }
+  categoryFormModalOpen.value = true
+}
+
+async function saveCategory() {
+  categoryErrorMsg.value = ''
+  if (!categoryName.value.trim()) {
+    categoryErrorMsg.value = t('settings.category_name_error')
+    return
+  }
+  try {
+    if (editingCategoryId.value) {
+      await categoriesStore.updateCategory(editingCategoryId.value, {
+        label: categoryName.value.trim(),
+        icon: categoryIcon.value,
+        type: categoryType.value,
+      })
+    } else {
+      await categoriesStore.addCategory({
+        label: categoryName.value.trim(),
+        icon: categoryIcon.value,
+        type: categoryType.value,
+      })
+    }
+    categoryFormModalOpen.value = false
+  } catch (err: any) {
+    categoryErrorMsg.value = err.message || t('settings.category_save_error')
+  }
+}
+
+async function deleteCategory(id: string) {
+  if (!confirm(t('settings.delete_category_confirm'))) return
+  try {
+    await categoriesStore.deleteCategory(id)
+  } catch (err: any) {
+    alert(err.message || t('settings.category_delete_error'))
+  }
+}
+
+function categoryText(categoryItem: Category) {
+  return categoryLabel(categoryItem, t)
 }
 </script>
 
@@ -267,6 +337,23 @@ async function saveBudgets() {
         >
           <Target class="w-4 h-4" />
           {{ t('settings.manage_budgets') || 'ตั้งงบประมาณรายเดือน' }}
+        </button>
+      </div>
+    </div>
+
+    <!-- Manage Categories Section -->
+    <div class="card bg-base-100 shadow-sm border border-base-200">
+      <div class="card-body p-4 gap-3">
+        <h3 class="text-xs font-semibold uppercase opacity-60 flex items-center gap-2">
+          <Shapes class="w-4 h-4" />
+          {{ t('settings.manage_categories') }}
+        </h3>
+        <button
+          class="btn btn-sm btn-outline btn-primary font-sans w-full flex items-center gap-1.5 justify-center"
+          @click="categoriesModalOpen = true"
+        >
+          <Shapes class="w-4 h-4" />
+          {{ t('settings.manage_categories') }}
         </button>
       </div>
     </div>
@@ -427,13 +514,13 @@ async function saveBudgets() {
 
           <!-- แยกตามหมวดหมู่รายจ่าย -->
           <div
-            v-for="cat in categoriesOf('expense')"
+            v-for="cat in categoriesStore.expenseCategories"
             :key="cat.id"
             class="flex items-center justify-between p-2 rounded-lg bg-base-200 border border-base-300 gap-3"
           >
             <span class="flex items-center gap-2 font-medium text-sm text-base-content">
               <CategoryIcon :name="cat.icon" size="14" />
-              {{ $t(cat.label) }}
+              {{ categoryText(cat) }}
             </span>
             <div class="flex items-center gap-1">
               <input
@@ -456,6 +543,114 @@ async function saveBudgets() {
         </div>
       </div>
       <div class="modal-backdrop" @click="budgetsModalOpen = false"></div>
+    </dialog>
+
+    <!-- โมดัล จัดการหมวดหมู่ -->
+    <dialog class="modal modal-bottom sm:modal-middle" :open="categoriesModalOpen">
+      <div class="modal-box font-sans max-w-md">
+        <div class="flex justify-between items-center mb-4">
+          <h3 class="text-lg font-bold">{{ t('settings.manage_categories') }}</h3>
+          <button class="btn btn-ghost btn-circle btn-sm" @click="categoriesModalOpen = false">
+            <X class="w-5 h-5" />
+          </button>
+        </div>
+
+        <ul class="flex flex-col gap-2.5 max-h-[55vh] overflow-y-auto mb-4">
+          <li
+            v-for="cat in categoriesStore.categories"
+            :key="cat.id"
+            class="flex items-center justify-between p-3 rounded-lg bg-base-200 border border-base-300"
+          >
+            <div class="min-w-0 flex-1">
+              <p class="font-bold text-sm text-base-content truncate flex items-center gap-2">
+                <CategoryIcon :name="cat.icon" size="14" />
+                {{ categoryText(cat) }}
+              </p>
+              <p class="text-xs opacity-60 mt-0.5 font-sans">
+                {{ cat.type === 'expense' ? t('transactions.filter_expense') : t('transactions.filter_income') }}
+                <span v-if="cat.isDefault" class="ml-1">· {{ t('settings.default_category_badge') }}</span>
+              </p>
+            </div>
+            <div class="flex gap-1">
+              <button
+                class="btn btn-circle btn-ghost btn-xs text-info"
+                :disabled="cat.isDefault"
+                @click="openCategoryForm(cat)"
+              >
+                <Pencil class="w-3.5 h-3.5" />
+              </button>
+              <button
+                class="btn btn-circle btn-ghost btn-xs text-error"
+                :disabled="cat.isDefault"
+                @click="deleteCategory(cat.id)"
+              >
+                <Trash2 class="w-3.5 h-3.5" />
+              </button>
+            </div>
+          </li>
+        </ul>
+
+        <button class="btn btn-primary btn-block btn-sm flex items-center gap-1" @click="openCategoryForm()">
+          <Plus class="w-4 h-4" />
+          {{ t('settings.add_category') }}
+        </button>
+      </div>
+      <div class="modal-backdrop" @click="categoriesModalOpen = false"></div>
+    </dialog>
+
+    <!-- โมดัล ฟอร์มหมวดหมู่ -->
+    <dialog class="modal modal-bottom sm:modal-middle" :open="categoryFormModalOpen">
+      <div class="modal-box font-sans max-w-sm">
+        <h3 class="mb-4 text-lg font-bold">
+          {{ editingCategoryId ? t('settings.edit_category') : t('settings.add_category') }}
+        </h3>
+
+        <div class="flex flex-col gap-3">
+          <label class="form-control">
+            <span class="label-text mb-1">{{ t('settings.category_name') }}</span>
+            <input
+              v-model="categoryName"
+              type="text"
+              :placeholder="t('settings.category_name_placeholder')"
+              class="input input-bordered w-full font-sans"
+            />
+          </label>
+
+          <label class="form-control">
+            <span class="label-text mb-1">{{ t('settings.category_type') }}</span>
+            <select v-model="categoryType" class="select select-bordered w-full font-sans">
+              <option value="expense">{{ t('transactions.filter_expense') }}</option>
+              <option value="income">{{ t('transactions.filter_income') }}</option>
+            </select>
+          </label>
+
+          <div class="form-control">
+            <span class="label-text mb-2">{{ t('settings.category_icon') }}</span>
+            <div class="grid grid-cols-5 gap-2">
+              <button
+                v-for="iconName in CATEGORY_ICON_OPTIONS"
+                :key="iconName"
+                type="button"
+                class="btn btn-sm"
+                :class="categoryIcon === iconName ? 'btn-primary' : 'btn-ghost bg-base-200'"
+                @click="categoryIcon = iconName"
+              >
+                <CategoryIcon :name="iconName" size="16" />
+              </button>
+            </div>
+          </div>
+
+          <p v-if="categoryErrorMsg" class="text-sm text-error font-sans">{{ categoryErrorMsg }}</p>
+        </div>
+
+        <div class="modal-action">
+          <button class="btn btn-ghost font-sans" @click="categoryFormModalOpen = false">{{ t('groupDetail.cancel') }}</button>
+          <button class="btn btn-primary font-sans" @click="saveCategory">
+            {{ t('groupDetail.save') }}
+          </button>
+        </div>
+      </div>
+      <div class="modal-backdrop" @click="categoryFormModalOpen = false"></div>
     </dialog>
   </div>
 </template>

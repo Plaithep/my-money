@@ -1,12 +1,13 @@
 import { GoogleAIBackend, getAI, getGenerativeModel } from 'firebase/ai'
 import { app } from '../firebase'
-import { categoriesOf } from '../lib/categories'
+import { categoriesOf, categoryLabel } from '../lib/categories'
 import { dataUrlParts } from '../lib/image'
 import { parseSlipResponse, type SlipData } from '../lib/slip'
+import type { Category } from '../types'
 
-function buildPrompt(): string {
-  const categories = categoriesOf('expense')
-    .map((c) => `- ${c.id}: ${c.label}`)
+function buildPrompt(expenseCategories: Category[]): string {
+  const categories = expenseCategories
+    .map((c) => `- ${c.id}: ${categoryLabel(c, (key) => key)}`)
     .join('\n')
   return `รูปนี้คือสลิปโอนเงิน/ใบเสร็จของไทย อ่านข้อมูลแล้วตอบเป็น JSON เท่านั้น รูปแบบ:
 {"amount": ยอดเงินเป็นตัวเลข, "date": "วันที่ทำรายการแบบ YYYY-MM-DD (แปลงปี พ.ศ. เป็น ค.ศ.)", "time": "เวลาทำรายการแบบ HH:mm (24 ชั่วโมง)", "merchant": "ชื่อร้านหรือผู้รับเงินสั้น ๆ", "category": "id หมวดหมู่ที่เดาจากชื่อร้าน"}
@@ -32,7 +33,10 @@ function normalizeScanError(error: unknown): Error {
 }
 
 /** ส่งรูปสลิปให้ Gemini (ผ่าน Firebase AI Logic) แล้วดึงยอดเงิน/วันที่/ร้านค้า */
-export async function scanSlip(imageDataUrl: string): Promise<SlipData> {
+export async function scanSlip(
+  imageDataUrl: string,
+  expenseCategories: Category[] = categoriesOf('expense'),
+): Promise<SlipData> {
   try {
     const { mimeType, base64 } = dataUrlParts(imageDataUrl)
     const ai = getAI(app, { backend: new GoogleAIBackend() })
@@ -42,9 +46,12 @@ export async function scanSlip(imageDataUrl: string): Promise<SlipData> {
     })
     const result = await model.generateContent([
       { inlineData: { mimeType, data: base64 } },
-      { text: buildPrompt() },
+      { text: buildPrompt(expenseCategories) },
     ])
-    return parseSlipResponse(result.response.text())
+    return parseSlipResponse(
+      result.response.text(),
+      expenseCategories.map((category) => category.id),
+    )
   } catch (error) {
     throw normalizeScanError(error)
   }

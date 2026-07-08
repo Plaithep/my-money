@@ -78,7 +78,10 @@ export function normalizeSlipTime(raw: unknown): string | null {
  * แปลงข้อความตอบกลับจากโมเดล (JSON อาจถูกครอบด้วย ```code fence```)
  * เป็น SlipData ที่ผ่านการ validate แล้ว
  */
-export function parseSlipResponse(text: string): SlipData {
+export function parseSlipResponse(
+  text: string,
+  expenseCategoryIds = categoriesOf('expense').map((c) => c.id),
+): SlipData {
   const empty: SlipData = { amount: null, date: null, time: null, note: '', category: null }
 
   const start = text.indexOf('{')
@@ -92,7 +95,7 @@ export function parseSlipResponse(text: string): SlipData {
     return empty
   }
 
-  const expenseIds = new Set(categoriesOf('expense').map((c) => c.id))
+  const expenseIds = new Set(expenseCategoryIds)
   const category =
     typeof data.category === 'string' && expenseIds.has(data.category)
       ? data.category

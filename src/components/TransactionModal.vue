@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue'
-import { categoriesOf } from '../lib/categories'
+import { categoryLabel } from '../lib/categories'
 import { nowTimeStr, todayStr } from '../lib/dates'
 import { fileToCompressedDataUrl } from '../lib/image'
 import { scanSlip } from '../services/slipScanner'
@@ -9,6 +9,7 @@ import type { NewTransaction } from '../stores/transactions'
 import { useI18n } from 'vue-i18n'
 import { Camera, X } from 'lucide-vue-next'
 import { useAccountsStore } from '../stores/accounts'
+import { useCategoriesStore } from '../stores/categories'
 
 const props = defineProps<{
   open: boolean
@@ -20,6 +21,7 @@ const emit = defineEmits<{
 }>()
 
 const accountsStore = useAccountsStore()
+const categoriesStore = useCategoriesStore()
 
 const type = ref<TransactionType>('expense')
 const amount = ref<number | null>(null)
@@ -36,10 +38,15 @@ const errorMsg = ref('')
 const fileInput = ref<HTMLInputElement | null>(null)
 const { t } = useI18n()
 
-const categories = computed(() => categoriesOf(type.value))
+const categories = computed(() => categoriesStore.categoriesOfType(type.value))
+
+function defaultCategoryId(typeValue: TransactionType): string {
+  return categoriesStore.categoriesOfType(typeValue)[0]?.id
+    ?? (typeValue === 'expense' ? 'other-expense' : 'other-income')
+}
 
 watch(type, () => {
-  category.value = categories.value[0]?.id ?? ''
+  category.value = defaultCategoryId(type.value)
 })
 
 watch(
@@ -60,7 +67,7 @@ watch(
       } else {
         type.value = 'expense'
         amount.value = null
-        category.value = categoriesOf('expense')[0].id
+        category.value = defaultCategoryId('expense')
         note.value = ''
         date.value = todayStr()
         time.value = nowTimeStr()
@@ -91,7 +98,7 @@ async function onFileSelected(event: Event) {
 
   // แนบรูปได้แล้ว ต่อไปลองอ่านข้อมูลจากสลิปด้วย AI
   try {
-    const slip = await scanSlip(imageData.value)
+    const slip = await scanSlip(imageData.value, categoriesStore.expenseCategories)
     type.value = 'expense'
     if (slip.amount) amount.value = slip.amount
     if (slip.date) date.value = slip.date
@@ -218,10 +225,10 @@ async function save() {
         </label>
 
         <label class="form-control">
-          <span class="label-text mb-1 font-sans">{{ t('transactions.category') }}</span>
+            <span class="label-text mb-1 font-sans">{{ t('transactions.category') }}</span>
           <select v-model="category" class="select select-bordered w-full font-sans">
             <option v-for="c in categories" :key="c.id" :value="c.id">
-              {{ $t(c.label) }}
+              {{ categoryLabel(c, t) }}
             </option>
           </select>
         </label>

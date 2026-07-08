@@ -3,21 +3,24 @@ import { computed, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { useGroupsStore } from '../stores/groups'
 import { useAuthStore } from '../stores/auth'
+import { useCategoriesStore } from '../stores/categories'
 import { memberBalances, settle } from '../lib/settlement'
 import { formatMoney } from '../lib/money'
 import { dateLabel, todayStr } from '../lib/dates'
 import { isValidEmail, normalizeEmail } from '../lib/email'
 import type { GroupExpense } from '../types'
 import { useI18n } from 'vue-i18n'
-import { ChevronLeft, Pencil, Trash2, Plus, X } from 'lucide-vue-next'
+import { ChevronLeft, Pencil, Trash2, Plus, X, Copy, Mail } from 'lucide-vue-next'
 import { fileToCompressedDataUrl } from '../lib/image'
-import { categoriesOf } from '../lib/categories'
+import { categoryLabel } from '../lib/categories'
 import ExpenseDoughnut from '../components/ExpenseDoughnut.vue'
+import { copyGroupInviteLink, sendGroupInviteEmail } from '../services/groupInvites'
 
 const route = useRoute()
 const router = useRouter()
 const groupsStore = useGroupsStore()
 const authStore = useAuthStore()
+const categoriesStore = useCategoriesStore()
 const { t } = useI18n()
 
 const groupId = computed(() => String(route.params.id))
@@ -51,10 +54,13 @@ const transfers = computed(() => settle(balances.value))
 // เชิญสมาชิกเพิ่ม
 const inviteEmail = ref('')
 const inviting = ref(false)
+const inviteBusyEmail = ref('')
 const inviteError = ref('')
+const inviteSuccess = ref('')
 
 async function sendInvite() {
   inviteError.value = ''
+  inviteSuccess.value = ''
   const email = normalizeEmail(inviteEmail.value)
   if (!isValidEmail(email)) {
     inviteError.value = t('groupDetail.invite_format_error')
@@ -72,11 +78,42 @@ async function sendInvite() {
   inviting.value = true
   try {
     await groupsStore.invite(groupId.value, email)
+    try {
+      await sendGroupInviteEmail({ groupId: groupId.value, inviteEmail: email })
+      inviteSuccess.value = t('groupDetail.invite_email_sent', { email })
+    } catch {
+      inviteError.value = t('groupDetail.invite_saved_but_email_failed', { email })
+    }
     inviteEmail.value = ''
   } catch {
     inviteError.value = t('groupDetail.invite_error')
   } finally {
     inviting.value = false
+  }
+}
+
+async function copyInviteLink() {
+  inviteError.value = ''
+  inviteSuccess.value = ''
+  try {
+    await copyGroupInviteLink(groupId.value)
+    inviteSuccess.value = t('groupDetail.invite_link_copied')
+  } catch {
+    inviteError.value = t('groupDetail.invite_link_copy_error')
+  }
+}
+
+async function resendInviteEmail(email: string) {
+  inviteError.value = ''
+  inviteSuccess.value = ''
+  inviteBusyEmail.value = email
+  try {
+    await sendGroupInviteEmail({ groupId: groupId.value, inviteEmail: email })
+    inviteSuccess.value = t('groupDetail.invite_email_sent', { email })
+  } catch {
+    inviteError.value = t('groupDetail.invite_email_send_error', { email })
+  } finally {
+    inviteBusyEmail.value = ''
   }
 }
 
@@ -118,6 +155,11 @@ const settleErrorMsg = ref('')
 const previewImage = ref('')
 const previewTitle = ref('')
 const previewOpen = ref(false)
+const expenseCategories = computed(() => categoriesStore.expenseCategories)
+
+function defaultExpenseCategoryId() {
+  return expenseCategories.value[0]?.id ?? 'other-expense'
+}
 
 function viewImage(url: string, title: string) {
   previewImage.value = url
@@ -213,7 +255,7 @@ function openModal() {
   paidBy.value = myUid.value
   participants.value = [...group.value.memberUids]
   date.value = todayStr()
-  category.value = 'other-expense'
+  category.value = defaultExpenseCategoryId()
   splitType.value = 'equal'
   splitDetails.value = {}
   expenseSlipData.value = ''
@@ -229,7 +271,7 @@ function editExpense(e: GroupExpense) {
   paidBy.value = e.paidBy
   participants.value = [...e.participants]
   date.value = e.date
-  category.value = e.category || 'other-expense'
+  category.value = e.category || defaultExpenseCategoryId()
   splitType.value = e.splitType || 'equal'
   splitDetails.value = { ...(e.splitDetails || {}) }
   expenseSlipData.value = e.imageData || ''
@@ -425,10 +467,31 @@ const totalSettlements = computed(() => {
             class="badge badge-outline gap-1 opacity-70 font-sans"
           >
             ⏳ {{ email }}
+            <button
+              class="ml-1 flex items-center"
+              :title="t('groupDetail.copy_invite_link')"
+              @click="copyInviteLink"
+            >
+              <Copy class="w-3 h-3 text-primary" />
+            </button>
+            <button
+              class="ml-1 flex items-center"
+              :title="t('groupDetail.resend_invite_email')"
+              :disabled="inviteBusyEmail === email"
+              @click="resendInviteEmail(email)"
+            >
+              <Mail class="w-3 h-3 text-info" />
+            </button>
             <button class="ml-1 flex items-center" :title="t('groupDetail.cancel_invite_confirm', { email })" @click="cancelInvite(email)">
               <X class="w-3 h-3 text-error" />
             </button>
           </span>
+        </div>
+        <div class="mt-2">
+          <button type="button" class="btn btn-outline btn-sm gap-2 font-sans" @click="copyInviteLink">
+            <Copy class="w-4 h-4" />
+            {{ t('groupDetail.copy_invite_link') }}
+          </button>
         </div>
         <form class="mt-2 flex gap-2" @submit.prevent="sendInvite">
           <input
@@ -443,6 +506,7 @@ const totalSettlements = computed(() => {
           </button>
         </form>
         <p v-if="inviteError" class="text-xs text-error font-sans">{{ inviteError }}</p>
+        <p v-else-if="inviteSuccess" class="text-xs text-success font-sans">{{ inviteSuccess }}</p>
         <p class="text-xs opacity-50 font-sans">
           {{ t('groupDetail.invite_info') }}
         </p>
@@ -675,8 +739,8 @@ const totalSettlements = computed(() => {
             <label class="form-control">
               <span class="label-text mb-1">{{ t('groupDetail.categories_chart') }}</span>
               <select v-model="category" class="select select-bordered w-full font-sans">
-                <option v-for="cat in categoriesOf('expense')" :key="cat.id" :value="cat.id">
-                  {{ $t(cat.label) }}
+                <option v-for="cat in expenseCategories" :key="cat.id" :value="cat.id">
+                  {{ categoryLabel(cat, t) }}
                 </option>
               </select>
             </label>

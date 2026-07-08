@@ -3,10 +3,11 @@ import { computed, ref } from 'vue'
 import { useTransactionsStore } from '../stores/transactions'
 import { useAccountsStore } from '../stores/accounts'
 import { useBudgetsStore } from '../stores/budgets'
+import { useCategoriesStore } from '../stores/categories'
 import { addMonths, currentMonth, lastNMonths, monthLabel, monthKey } from '../lib/dates'
 import { formatMoney } from '../lib/money'
 import { expenseByCategory, monthlyTotals, totalsByMonth } from '../lib/summary'
-import { categoryById } from '../lib/categories'
+import { categoryLabel } from '../lib/categories'
 import { useI18n } from 'vue-i18n'
 import { ChevronLeft, ChevronRight, Wallet } from 'lucide-vue-next'
 import ExpenseDoughnut from '../components/ExpenseDoughnut.vue'
@@ -16,6 +17,7 @@ import CategoryIcon from '../components/CategoryIcon.vue'
 const store = useTransactionsStore()
 const accountsStore = useAccountsStore()
 const budgetsStore = useBudgetsStore()
+const categoriesStore = useCategoriesStore()
 const month = ref(currentMonth())
 const { t } = useI18n()
 
@@ -47,8 +49,10 @@ const budgetStatuses = computed(() => {
     
     return {
       categoryId: b.id,
-      categoryLabel: b.id === 'total' ? t('groupDetail.split_total') : categoryById(b.id).label,
-      categoryIcon: b.id === 'total' ? 'Wallet' : categoryById(b.id).icon,
+      categoryLabel: b.id === 'total'
+        ? t('groupDetail.split_total')
+        : categoryLabel(categoriesStore.findCategoryById(b.id), t),
+      categoryIcon: b.id === 'total' ? 'Wallet' : categoriesStore.findCategoryById(b.id).icon,
       amount: b.amount,
       spent,
       pct,
@@ -56,6 +60,14 @@ const budgetStatuses = computed(() => {
     }
   }).sort((a, b) => b.pct - a.pct)
 })
+
+function categoryMeta(categoryId: string) {
+  return categoriesStore.findCategoryById(categoryId)
+}
+
+function categoryText(categoryId: string) {
+  return categoryLabel(categoryMeta(categoryId), t)
+}
 </script>
 
 <template>
@@ -143,7 +155,7 @@ const budgetStatuses = computed(() => {
                     <Wallet class="w-3.5 h-3.5" />
                   </span>
                   <CategoryIcon v-else :name="b.categoryIcon" size="14" />
-                  {{ b.categoryId === 'total' ? b.categoryLabel : $t(b.categoryLabel) }}
+                  {{ b.categoryLabel }}
                 </span>
                 <span class="opacity-75">
                   {{ formatMoney(b.spent) }} / {{ formatMoney(b.amount) }} ({{ b.pct.toFixed(0) }}%)
@@ -181,14 +193,14 @@ const budgetStatuses = computed(() => {
           <ul v-else class="divide-y divide-base-200">
             <li v-for="t in recent" :key="t.id" class="flex items-center gap-3 py-2">
               <span class="flex items-center justify-center w-8 h-8 rounded-full bg-base-200 text-primary">
-                <CategoryIcon :name="categoryById(t.category).icon" size="18" />
+                <CategoryIcon :name="categoryMeta(t.category).icon" size="18" />
               </span>
               <div class="min-w-0 flex-1">
                 <p class="truncate text-sm font-medium">
-                  {{ t.note || $t(categoryById(t.category).label) }}
+                  {{ t.note || categoryText(t.category) }}
                 </p>
                 <p class="text-xs opacity-60">
-                  {{ $t(categoryById(t.category).label) }}<template v-if="t.time"> · {{ t.time }} น.</template>
+                  {{ categoryText(t.category) }}<template v-if="t.time"> · {{ t.time }} น.</template>
                 </p>
               </div>
               <span

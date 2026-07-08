@@ -11,6 +11,7 @@ PWA บันทึกรายรับรายจ่าย + หารค่�
 - **Dashboard** — ยอดรับ/จ่าย/คงเหลือรายเดือน, กราฟวงกลมรายจ่ายตามหมวด, กราฟแท่งย้อนหลัง 6 เดือน
 - **สแกนสลิป** — ถ่ายรูป/แนบสลิปโอนเงิน แล้ว AI (Gemini ผ่าน Firebase AI Logic) อ่านยอดเงิน วันที่ ร้านค้า และเดาหมวดหมู่กรอกฟอร์มให้อัตโนมัติ รูปถูกย่อ/บีบอัดแล้วเก็บใน Firestore กดดูย้อนหลังได้จากลิสต์รายการ
 - **หารค่าใช้จ่าย (กลุ่มแบบแชร์ realtime)** — สร้างกลุ่มแล้ว**เชิญเพื่อนด้วยอีเมล** เพื่อนเปิดแอปจะเห็นคำเชิญและกดตอบรับ/ปฏิเสธได้เอง สมาชิกทุกคนลงค่าใช้จ่ายและเห็นยอด "ใครต้องจ่ายใคร เท่าไหร่" sync กันสด ๆ (จับคู่หนี้แบบ greedy ให้โอนน้อยครั้งที่สุด และกระจายเศษสตางค์ไม่ให้ยอดเพี้ยน)
+- **ลิงก์เชิญ + อีเมลเชิญ** — คัดลอกลิงก์เชิญเข้ากลุ่มได้ และส่งอีเมลเชิญจริงผ่าน Firebase Functions + Resend ได้
 - **PWA** — ติดตั้งลงหน้าจอมือถือได้ มี offline cache (ทั้งตัวแอปและข้อมูล Firestore)
 
 ## เริ่มต้นใช้งาน
@@ -27,6 +28,11 @@ PWA บันทึกรายรับรายจ่าย + หารค่�
 6. **App Check**: ถ้าตอนเปิด AI Logic เลือกเปิด App Check enforcement ไว้ จะเจอ error 401 ตอนสแกนสลิป มี 2 ทางเลือก
    - ปิด enforcement: Firebase Console → App Check → APIs → Firebase AI Logic → Unenforce
    - หรือใช้งาน App Check จริง: สร้าง reCAPTCHA v3 site key ผูกกับ web app แล้วใส่ `VITE_FIREBASE_APPCHECK_SITE_KEY` ใน env — ตอนรันบน localhost ครั้งแรก SDK จะพิมพ์ debug token ใน browser console ให้เอาไปลงทะเบียนที่ App Check → Apps → Manage debug tokens
+7. ถ้าจะส่งอีเมล invite จริง ให้ deploy Cloud Functions และตั้งค่า Resend:
+   - เข้าโฟลเดอร์ `functions/` แล้วรัน `npm install`
+   - ตั้งค่า secret `RESEND_API_KEY`
+   - ตั้งค่า params `INVITE_EMAIL_FROM` และ `APP_BASE_URL`
+   - deploy function `sendGroupInviteEmail`
 
 ### 2. ตั้งค่า env
 
@@ -37,6 +43,7 @@ cp .env.example .env.production    # ใส่ค่า config ของโป�
 
 - `npm run dev` และ `npm run build:dev` ใช้ `.env.development`
 - `npm run build` ใช้ `.env.production`
+- ถ้า Cloud Functions อยู่ region อื่น ใส่ `VITE_FIREBASE_FUNCTIONS_REGION`
 
 ### 3. รัน
 
@@ -73,9 +80,35 @@ src/
 │   ├── image.ts         # ย่อ/บีบอัดรูปก่อนเก็บ
 │   └── categories.ts    # หมวดหมู่รายรับรายจ่าย
 ├── services/            # slipScanner.ts เรียก Gemini ผ่าน Firebase AI Logic
+│                         # groupInvites.ts สร้างลิงก์เชิญ + เรียกส่งอีเมล
 ├── components/          # nav, charts, modal ฟอร์ม
 └── views/               # Login, Dashboard, Transactions, Groups, GroupDetail
 ```
+
+## Invite Email Setup
+
+ฝั่งแอป:
+
+- ปุ่ม `คัดลอกลิงก์เชิญ` ใช้ลิงก์ `/groups?invite={groupId}`
+- ถ้า login ด้วยอีเมลที่ถูกเชิญ หน้า `Groups` จะจับ invite จาก query string ให้
+- การส่งอีเมลใช้ callable function ชื่อ `sendGroupInviteEmail`
+
+ฝั่ง Functions:
+
+```bash
+firebase use <your-project-id>
+cd functions
+npm install
+npm run build
+cd ..
+firebase deploy --only functions
+```
+
+ค่าที่ต้องตั้งใน Firebase Functions:
+
+- `RESEND_API_KEY`
+- `INVITE_EMAIL_FROM`
+- `APP_BASE_URL`
 
 ## โครงสร้างข้อมูลใน Firestore
 

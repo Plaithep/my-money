@@ -4,14 +4,16 @@ import { useTransactionsStore, type NewTransaction } from '../stores/transaction
 import { groupByDate } from '../lib/summary'
 import { dateLabel } from '../lib/dates'
 import { formatMoney } from '../lib/money'
-import { categoryById, CATEGORIES } from '../lib/categories'
+import { categoryLabel } from '../lib/categories'
 import type { Transaction } from '../types'
 import { useI18n } from 'vue-i18n'
 import { Pencil, Trash2, Plus, Search } from 'lucide-vue-next'
 import TransactionModal from '../components/TransactionModal.vue'
 import CategoryIcon from '../components/CategoryIcon.vue'
+import { useCategoriesStore } from '../stores/categories'
 
 const store = useTransactionsStore()
+const categoriesStore = useCategoriesStore()
 const modalOpen = ref(false)
 const filter = ref<'all' | 'income' | 'expense'>('all')
 const viewImage = ref('')
@@ -34,10 +36,10 @@ const filtered = computed(() => {
   
   if (searchQuery.value.trim()) {
     const q = searchQuery.value.toLowerCase().trim()
-    items = items.filter((t) => {
-      const noteMatch = t.note?.toLowerCase().includes(q)
-      const cat = categoryById(t.category)
-      const catMatch = cat.label.toLowerCase().includes(q)
+    items = items.filter((item) => {
+      const noteMatch = item.note?.toLowerCase().includes(q)
+      const cat = categoriesStore.findCategoryById(item.category)
+      const catMatch = categoryLabel(cat, t).toLowerCase().includes(q)
       return noteMatch || catMatch
     })
   }
@@ -46,6 +48,15 @@ const filtered = computed(() => {
 })
 
 const grouped = computed(() => groupByDate(filtered.value))
+const expenseAndIncomeCategories = computed(() => categoriesStore.categories)
+
+function categoryMeta(categoryId: string) {
+  return categoriesStore.findCategoryById(categoryId)
+}
+
+function categoryText(categoryId: string) {
+  return categoryLabel(categoryMeta(categoryId), t)
+}
 
 async function save(tx: NewTransaction) {
   if (editingTransaction.value) {
@@ -105,8 +116,8 @@ function closeModal() {
         </label>
         <select v-model="selectedCategory" class="select select-bordered select-sm w-full md:w-48 font-sans">
           <option value="all">{{ t('transactions.select_category') }}</option>
-          <option v-for="c in CATEGORIES" :key="c.id" :value="c.id">
-            {{ $t(c.label) }}
+          <option v-for="c in expenseAndIncomeCategories" :key="c.id" :value="c.id">
+            {{ categoryLabel(c, t) }}
           </option>
         </select>
       </div>
@@ -130,14 +141,14 @@ function closeModal() {
         <ul class="divide-y divide-base-200">
           <li v-for="t in group.items" :key="t.id" class="flex items-center gap-3 py-2">
             <span class="flex items-center justify-center w-8 h-8 rounded-full bg-base-200 text-primary">
-              <CategoryIcon :name="categoryById(t.category).icon" size="18" />
+              <CategoryIcon :name="categoryMeta(t.category).icon" size="18" />
             </span>
             <div class="min-w-0 flex-1">
               <p class="truncate text-sm font-medium">
-                {{ t.note || $t(categoryById(t.category).label) }}
+                {{ t.note || categoryText(t.category) }}
               </p>
               <p class="text-xs opacity-60">
-                {{ $t(categoryById(t.category).label) }}<template v-if="t.time"> · {{ t.time }}<template v-if="$i18n.locale === 'th'"> น.</template></template>
+                {{ categoryText(t.category) }}<template v-if="t.time"> · {{ t.time }}<template v-if="$i18n.locale === 'th'"> น.</template></template>
               </p>
             </div>
             <button

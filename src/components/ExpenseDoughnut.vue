@@ -2,10 +2,15 @@
 import { computed } from 'vue'
 import { Doughnut } from 'vue-chartjs'
 import { ArcElement, Chart, Legend, Tooltip, type TooltipItem } from 'chart.js'
-import { categoryById } from '../lib/categories'
+import { categoryLabel } from '../lib/categories'
 import { formatMoney } from '../lib/money'
+import { useCategoriesStore } from '../stores/categories'
+import { useI18n } from 'vue-i18n'
 
 Chart.register(ArcElement, Tooltip, Legend)
+
+const categoriesStore = useCategoriesStore()
+const { t } = useI18n()
 
 const props = defineProps<{
   data: { category: string; amount: number }[]
@@ -18,8 +23,8 @@ const COLORS = [
 
 const chartData = computed(() => ({
   labels: props.data.map((d) => {
-    const c = categoryById(d.category)
-    return `${c.icon} ${c.label}`
+    const c = categoriesStore.findCategoryById(d.category)
+    return `${c.icon} ${categoryLabel(c, t)}`
   }),
   datasets: [
     {

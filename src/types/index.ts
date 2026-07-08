@@ -21,6 +21,8 @@ export interface Category {
   label: string
   icon: string
   type: TransactionType
+  isDefault?: boolean
+  createdAt?: number
 }
 
 export interface GroupMemberInfo {

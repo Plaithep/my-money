@@ -1,6 +1,7 @@
 import { initializeApp } from 'firebase/app'
 import { ReCaptchaV3Provider, initializeAppCheck } from 'firebase/app-check'
 import { GoogleAuthProvider, getAuth } from 'firebase/auth'
+import { getFunctions } from 'firebase/functions'
 import {
   initializeFirestore,
   persistentLocalCache,
@@ -34,6 +35,10 @@ if (appCheckSiteKey) {
 }
 
 export const auth = getAuth(app)
+export const functions = getFunctions(
+  app,
+  import.meta.env.VITE_FIREBASE_FUNCTIONS_REGION || 'us-central1',
+)
 // เปิด offline cache เพื่อให้ใช้งานแบบ PWA ตอนเน็ตหลุดได้
 export const db = initializeFirestore(app, {
   localCache: persistentLocalCache({ tabManager: persistentMultipleTabManager() }),

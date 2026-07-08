@@ -6,6 +6,7 @@ import { useTransactionsStore } from './stores/transactions'
 import { useGroupsStore } from './stores/groups'
 import { useAccountsStore } from './stores/accounts'
 import { useBudgetsStore } from './stores/budgets'
+import { useCategoriesStore } from './stores/categories'
 import AppNav from './components/AppNav.vue'
 
 const route = useRoute()
@@ -14,6 +15,7 @@ const transactionsStore = useTransactionsStore()
 const groupsStore = useGroupsStore()
 const accountsStore = useAccountsStore()
 const budgetsStore = useBudgetsStore()
+const categoriesStore = useCategoriesStore()
 
 onMounted(() => {
   const savedTheme = localStorage.getItem('theme')
@@ -36,11 +38,13 @@ watch(
       groupsStore.subscribe()
       accountsStore.subscribe()
       budgetsStore.subscribe()
+      categoriesStore.subscribe()
     } else {
       transactionsStore.stop()
       groupsStore.stop()
       accountsStore.stop()
       budgetsStore.stop()
+      categoriesStore.stop()
     }
   },
   { immediate: true },

@@ -1,12 +1,14 @@
 <script setup lang="ts">
-import { ref } from 'vue'
-import { useRouter } from 'vue-router'
+import { computed, ref } from 'vue'
+import { useRoute, useRouter } from 'vue-router'
 import { useGroupsStore } from '../stores/groups'
 import { isValidEmail } from '../lib/email'
 import type { Group } from '../types'
 import { useI18n } from 'vue-i18n'
 import { Users, Plus, X, Mail } from 'lucide-vue-next'
+import { sendGroupInviteEmail } from '../services/groupInvites'
 
+const route = useRoute()
 const router = useRouter()
 const groupsStore = useGroupsStore()
 const { t } = useI18n()
@@ -17,6 +19,15 @@ const inviteEmails = ref<string[]>([''])
 const creating = ref(false)
 const errorMsg = ref('')
 const busyInvite = ref('')
+const inviteGroupId = computed(() =>
+  typeof route.query.invite === 'string' ? route.query.invite : '',
+)
+const invitedGroupFromLink = computed(() =>
+  groupsStore.invitedGroups.find((group) => group.id === inviteGroupId.value),
+)
+const joinedGroupFromLink = computed(() =>
+  groupsStore.groups.find((group) => group.id === inviteGroupId.value),
+)
 
 function openModal() {
   groupName.value = ''
@@ -48,6 +59,9 @@ async function create() {
   creating.value = true
   try {
     const id = await groupsStore.createGroup(groupName.value.trim(), emails)
+    await Promise.allSettled(
+      emails.map((inviteEmail) => sendGroupInviteEmail({ groupId: id, inviteEmail })),
+    )
     modalOpen.value = false
     router.push({ name: 'group-detail', params: { id } })
   } catch {
@@ -94,6 +108,37 @@ function ownerName(group: Group): string {
 
     <div v-if="groupsStore.error" class="alert alert-error text-sm font-sans">
       {{ t('transactions.generic_error') || 'Failed to load data:' }} {{ groupsStore.error }}
+    </div>
+
+    <div
+      v-if="inviteGroupId && invitedGroupFromLink"
+      class="alert alert-info text-sm font-sans shadow-sm"
+    >
+      <Mail class="w-4 h-4 shrink-0" />
+      <span>{{ t('groups.invite_link_found', { name: invitedGroupFromLink.name }) }}</span>
+      <button
+        class="btn btn-primary btn-sm ml-auto"
+        :disabled="busyInvite === invitedGroupFromLink.id"
+        @click="accept(invitedGroupFromLink)"
+      >
+        {{ t('groups.accept') }}
+      </button>
+    </div>
+
+    <div
+      v-else-if="inviteGroupId && joinedGroupFromLink"
+      class="alert alert-success text-sm font-sans shadow-sm"
+    >
+      <Mail class="w-4 h-4 shrink-0" />
+      <span>{{ t('groups.invite_link_joined', { name: joinedGroupFromLink.name }) }}</span>
+    </div>
+
+    <div
+      v-else-if="inviteGroupId && !groupsStore.loading"
+      class="alert alert-warning text-sm font-sans shadow-sm"
+    >
+      <Mail class="w-4 h-4 shrink-0" />
+      <span>{{ t('groups.invite_link_missing') }}</span>
     </div>
 
     <!-- คำเชิญที่รอตอบรับ -->
