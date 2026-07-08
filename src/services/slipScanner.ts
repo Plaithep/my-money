@@ -17,17 +17,35 @@ ${categories}
 ถ้าอ่านค่าไหนไม่ได้ ให้ใส่ null ห้ามเดายอดเงิน`
 }
 
+function normalizeScanError(error: unknown): Error {
+  const message =
+    error instanceof Error ? error.message : typeof error === 'string' ? error : ''
+  const lower = message.toLowerCase()
+
+  if (lower.includes('401') || lower.includes('unauth')) {
+    return new Error(
+      'SCAN_AUTH_401: Firebase AI Logic ปฏิเสธคำขอ (401) มักเกิดจากเปิด App Check enforcement แต่ยังไม่ได้ตั้งค่า VITE_FIREBASE_APPCHECK_SITE_KEY หรือเปิด authenticated-users mode แล้ว session login ไม่ผ่าน',
+    )
+  }
+
+  return error instanceof Error ? error : new Error('SCAN_UNKNOWN')
+}
+
 /** ส่งรูปสลิปให้ Gemini (ผ่าน Firebase AI Logic) แล้วดึงยอดเงิน/วันที่/ร้านค้า */
 export async function scanSlip(imageDataUrl: string): Promise<SlipData> {
-  const { mimeType, base64 } = dataUrlParts(imageDataUrl)
-  const ai = getAI(app, { backend: new GoogleAIBackend() })
-  const model = getGenerativeModel(ai, {
-    model: 'gemini-2.5-flash',
-    generationConfig: { responseMimeType: 'application/json' },
-  })
-  const result = await model.generateContent([
-    { inlineData: { mimeType, data: base64 } },
-    { text: buildPrompt() },
-  ])
-  return parseSlipResponse(result.response.text())
+  try {
+    const { mimeType, base64 } = dataUrlParts(imageDataUrl)
+    const ai = getAI(app, { backend: new GoogleAIBackend() })
+    const model = getGenerativeModel(ai, {
+      model: 'gemini-2.5-flash',
+      generationConfig: { responseMimeType: 'application/json' },
+    })
+    const result = await model.generateContent([
+      { inlineData: { mimeType, data: base64 } },
+      { text: buildPrompt() },
+    ])
+    return parseSlipResponse(result.response.text())
+  } catch (error) {
+    throw normalizeScanError(error)
+  }
 }

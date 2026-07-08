@@ -7,8 +7,84 @@ import { fromSatang, splitEqually, toSatang } from './money'
  * ค่าลบ = เราติดเงินคนอื่น
  * ผลรวมของทุกคนเป็น 0 เสมอ
  */
+export function splitByPercentage(
+  amount: number,
+  percentages: Record<string, number>,
+  participants: string[],
+): Record<string, number> {
+  const totalSatangs = toSatang(amount)
+  const resultSatangs: Record<string, number> = {}
+  let sumSatangs = 0
+
+  participants.forEach((uid) => {
+    const pct = percentages[uid] || 0
+    const shareSatangs = Math.round(totalSatangs * (pct / 100))
+    resultSatangs[uid] = shareSatangs
+    sumSatangs += shareSatangs
+  })
+
+  // Adjust rounding difference if the percentages sum up to exactly 100%
+  const sumPct = participants.reduce((s, uid) => s + (percentages[uid] || 0), 0)
+  if (Math.abs(sumPct - 100) < 0.01 && participants.length > 0) {
+    const diff = totalSatangs - sumSatangs
+    if (diff !== 0) {
+      const lastUid = participants[participants.length - 1]
+      resultSatangs[lastUid] += diff
+    }
+  }
+
+  const result: Record<string, number> = {}
+  for (const [uid, sat] of Object.entries(resultSatangs)) {
+    result[uid] = fromSatang(sat)
+  }
+  return result
+}
+
+export function splitByShare(
+  amount: number,
+  shares: Record<string, number>,
+  participants: string[],
+): Record<string, number> {
+  const totalSatangs = toSatang(amount)
+  const totalShares = participants.reduce((s, uid) => s + (shares[uid] || 0), 0)
+
+  const resultSatangs: Record<string, number> = {}
+  let sumSatangs = 0
+
+  if (totalShares > 0) {
+    participants.forEach((uid) => {
+      const sh = shares[uid] || 0
+      const shareSatangs = Math.round(totalSatangs * (sh / totalShares))
+      resultSatangs[uid] = shareSatangs
+      sumSatangs += shareSatangs
+    })
+
+    const diff = totalSatangs - sumSatangs
+    if (diff !== 0 && participants.length > 0) {
+      const lastUid = participants[participants.length - 1]
+      resultSatangs[lastUid] += diff
+    }
+  } else {
+    participants.forEach((uid) => {
+      resultSatangs[uid] = 0
+    })
+  }
+
+  const result: Record<string, number> = {}
+  for (const [uid, sat] of Object.entries(resultSatangs)) {
+    result[uid] = fromSatang(sat)
+  }
+  return result
+}
+
+/**
+ * คำนวณยอดสุทธิของสมาชิกแต่ละคน (หน่วยบาท)
+ * ค่าบวก = คนอื่นติดเงินเรา (จ่ายไปมากกว่าส่วนที่ต้องหาร)
+ * ค่าลบ = เราติดเงินคนอื่น
+ * ผลรวมของทุกคนเป็น 0 เสมอ
+ */
 export function memberBalances(
-  expenses: Pick<GroupExpense, 'amount' | 'paidBy' | 'participants'>[],
+  expenses: Pick<GroupExpense, 'amount' | 'paidBy' | 'participants' | 'splitType' | 'splitDetails'>[],
   memberIds: string[],
 ): Record<string, number> {
   const satang: Record<string, number> = {}
@@ -17,10 +93,32 @@ export function memberBalances(
   for (const expense of expenses) {
     if (expense.participants.length === 0) continue
     satang[expense.paidBy] = (satang[expense.paidBy] ?? 0) + toSatang(expense.amount)
-    const shares = splitEqually(expense.amount, expense.participants.length)
-    expense.participants.forEach((memberId, i) => {
-      satang[memberId] = (satang[memberId] ?? 0) - toSatang(shares[i])
-    })
+
+    const splitType = expense.splitType || 'equal'
+    const details = expense.splitDetails || {}
+
+    if (splitType === 'amount') {
+      expense.participants.forEach((memberId) => {
+        const shareAmount = details[memberId] || 0
+        satang[memberId] = (satang[memberId] ?? 0) - toSatang(shareAmount)
+      })
+    } else if (splitType === 'percentage') {
+      const shares = splitByPercentage(expense.amount, details, expense.participants)
+      expense.participants.forEach((memberId) => {
+        satang[memberId] = (satang[memberId] ?? 0) - toSatang(shares[memberId])
+      })
+    } else if (splitType === 'share') {
+      const shares = splitByShare(expense.amount, details, expense.participants)
+      expense.participants.forEach((memberId) => {
+        satang[memberId] = (satang[memberId] ?? 0) - toSatang(shares[memberId])
+      })
+    } else {
+      // equal split
+      const shares = splitEqually(expense.amount, expense.participants.length)
+      expense.participants.forEach((memberId, i) => {
+        satang[memberId] = (satang[memberId] ?? 0) - toSatang(shares[i])
+      })
+    }
   }
 
   const balances: Record<string, number> = {}

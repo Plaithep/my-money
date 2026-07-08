@@ -3,6 +3,7 @@ import { ref } from 'vue'
 import {
   addDoc,
   collection,
+  deleteField,
   deleteDoc,
   doc,
   onSnapshot,
@@ -22,6 +23,7 @@ export interface NewTransaction {
   date: string
   time?: string
   imageData?: string
+  accountId?: string
 }
 
 export const useTransactionsStore = defineStore('transactions', () => {
@@ -67,12 +69,23 @@ export const useTransactionsStore = defineStore('transactions', () => {
     items.value = []
   }
 
+  function cleanUndefined(obj: any) {
+    const clean: any = {}
+    Object.keys(obj).forEach((key) => {
+      if (obj[key] !== undefined) {
+        clean[key] = obj[key]
+      }
+    })
+    return clean
+  }
+
   async function add(tx: NewTransaction) {
     if (!currentUid) throw new Error('ยังไม่ได้ login')
     // Firestore ไม่รับค่า undefined เลยตัด field ที่ไม่มีค่าทิ้ง
     const { imageData, time, ...rest } = tx
+    const cleanedRest = cleanUndefined(rest)
     await addDoc(collectionRef(currentUid), {
-      ...rest,
+      ...cleanedRest,
       ...(time ? { time } : {}),
       ...(imageData ? { imageData } : {}),
       createdAt: Date.now(),
@@ -86,12 +99,13 @@ export const useTransactionsStore = defineStore('transactions', () => {
 
   async function update(id: string, tx: Partial<NewTransaction>) {
     if (!currentUid) throw new Error('ยังไม่ได้ login')
-    const { imageData, time, ...rest } = tx
-    const updateData: Record<string, any> = { ...rest }
-    
-    // บันทึกค่าว่างหากถูกลบออก หรือมีค่าหากระบุ
-    updateData.time = time || null
-    updateData.imageData = imageData || null
+    const { accountId, imageData, time, ...rest } = tx
+    const cleanedRest = cleanUndefined(rest)
+    const updateData: Record<string, any> = { ...cleanedRest }
+
+    updateData.accountId = accountId ? accountId : deleteField()
+    updateData.time = time ? time : deleteField()
+    updateData.imageData = imageData ? imageData : deleteField()
 
     await updateDoc(doc(db, 'users', currentUid, 'transactions', id), updateData)
   }

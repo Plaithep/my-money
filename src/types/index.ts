@@ -13,6 +13,7 @@ export interface Transaction {
   createdAt: number
   /** รูปสลิป/ใบเสร็จ เก็บเป็น JPEG data URL ขนาดย่อแล้ว */
   imageData?: string
+  accountId?: string
 }
 
 export interface Category {
@@ -51,6 +52,11 @@ export interface GroupExpense {
   /** วันที่รูปแบบ YYYY-MM-DD */
   date: string
   createdAt: number
+  category?: string
+  splitType?: 'equal' | 'amount' | 'percentage' | 'share'
+  splitDetails?: Record<string, number>
+  isSettlement?: boolean
+  imageData?: string
 }
 
 /** รายการโอนเพื่อเคลียร์หนี้: from จ่ายให้ to จำนวน amount บาท */

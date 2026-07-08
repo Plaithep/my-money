@@ -3,7 +3,7 @@ import { isValidEmail, normalizeEmail } from '../email'
 
 describe('normalizeEmail', () => {
   it('ตัดช่องว่างและแปลงเป็นตัวพิมพ์เล็ก', () => {
-    expect(normalizeEmail('   ')).toBe('friend@example.com')
+    expect(normalizeEmail('  Friend@Example.COM ')).toBe('friend@example.com')
   })
 })
 

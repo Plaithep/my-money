@@ -4,12 +4,16 @@ import { useRoute } from 'vue-router'
 import { useAuthStore } from './stores/auth'
 import { useTransactionsStore } from './stores/transactions'
 import { useGroupsStore } from './stores/groups'
+import { useAccountsStore } from './stores/accounts'
+import { useBudgetsStore } from './stores/budgets'
 import AppNav from './components/AppNav.vue'
 
 const route = useRoute()
 const authStore = useAuthStore()
 const transactionsStore = useTransactionsStore()
 const groupsStore = useGroupsStore()
+const accountsStore = useAccountsStore()
+const budgetsStore = useBudgetsStore()
 
 onMounted(() => {
   const savedTheme = localStorage.getItem('theme')
@@ -30,9 +34,13 @@ watch(
     if (user) {
       transactionsStore.subscribe(user.uid)
       groupsStore.subscribe()
+      accountsStore.subscribe()
+      budgetsStore.subscribe()
     } else {
       transactionsStore.stop()
       groupsStore.stop()
+      accountsStore.stop()
+      budgetsStore.stop()
     }
   },
   { immediate: true },

@@ -59,6 +59,57 @@ describe('memberBalances', () => {
     )
     expect(balances).toEqual({ a: 0, b: 0, c: 0 })
   })
+
+  it('หารแบบเจาะจงยอดเงิน (amount)', () => {
+    const balances = memberBalances(
+      [
+        {
+          amount: 100,
+          paidBy: 'a',
+          participants: ['a', 'b', 'c'],
+          splitType: 'amount',
+          splitDetails: { a: 20, b: 50, c: 30 },
+        },
+      ],
+      MEMBERS,
+    )
+    // a จ่าย 100, ส่วนของตัวเอง 20 -> a ได้คืน 80
+    // b ส่วนตัว 50 -> b ติดหนี้ 50
+    // c ส่วนตัว 30 -> c ติดหนี้ 30
+    expect(balances).toEqual({ a: 80, b: -50, c: -30 })
+  })
+
+  it('หารแบบเจาะจงเปอร์เซ็นต์ (percentage)', () => {
+    const balances = memberBalances(
+      [
+        {
+          amount: 100,
+          paidBy: 'a',
+          participants: ['a', 'b', 'c'],
+          splitType: 'percentage',
+          splitDetails: { a: 20, b: 50, c: 30 },
+        },
+      ],
+      MEMBERS,
+    )
+    expect(balances).toEqual({ a: 80, b: -50, c: -30 })
+  })
+
+  it('หารแบบระบุสัดส่วน/อัตราส่วน (share)', () => {
+    const balances = memberBalances(
+      [
+        {
+          amount: 100,
+          paidBy: 'a',
+          participants: ['a', 'b', 'c'],
+          splitType: 'share',
+          splitDetails: { a: 2, b: 5, c: 3 }, // รวมเป็น 10 ส่วน
+        },
+      ],
+      MEMBERS,
+    )
+    expect(balances).toEqual({ a: 80, b: -50, c: -30 })
+  })
 })
 
 describe('settle', () => {

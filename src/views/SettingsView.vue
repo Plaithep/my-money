@@ -2,17 +2,30 @@
 import { ref, onMounted, computed } from 'vue'
 import { useRouter } from 'vue-router'
 import { useAuthStore } from '../stores/auth'
+import { useAccountsStore, type Account } from '../stores/accounts'
+import { useBudgetsStore } from '../stores/budgets'
+import { categoriesOf } from '../lib/categories'
+import CategoryIcon from '../components/CategoryIcon.vue'
+import { formatMoney } from '../lib/money'
 import { useI18n } from 'vue-i18n'
 import {
   Languages,
   Moon,
   Sun,
   LogOut,
-  Info
+  Info,
+  Wallet,
+  Pencil,
+  Trash2,
+  Plus,
+  X,
+  Target
 } from 'lucide-vue-next'
 
 const router = useRouter()
 const authStore = useAuthStore()
+const accountsStore = useAccountsStore()
+const budgetsStore = useBudgetsStore()
 const { locale, t } = useI18n()
 
 const isDark = ref(false)
@@ -46,6 +59,106 @@ const userInitials = computed(() => {
   if (!name) return 'U'
   return name.trim().slice(0, 2).toUpperCase()
 })
+
+// Manage Accounts Modal State
+const accountsModalOpen = ref(false)
+const accountFormModalOpen = ref(false)
+const editingAccountId = ref<string | null>(null)
+const accountName = ref('')
+const accountType = ref<Account['type']>('cash')
+const accountInitialBalance = ref<number>(0)
+const accountErrorMsg = ref('')
+
+function openAccountForm(acc?: Account) {
+  accountErrorMsg.value = ''
+  if (acc) {
+    editingAccountId.value = acc.id
+    accountName.value = acc.name
+    accountType.value = acc.type
+    accountInitialBalance.value = acc.initialBalance
+  } else {
+    editingAccountId.value = null
+    accountName.value = ''
+    accountType.value = 'cash'
+    accountInitialBalance.value = 0
+  }
+  accountFormModalOpen.value = true
+}
+
+async function saveAccount() {
+  accountErrorMsg.value = ''
+  if (!accountName.value.trim()) {
+    accountErrorMsg.value = 'กรุณาใส่ชื่อกระเป๋าเงิน'
+    return
+  }
+  try {
+    if (editingAccountId.value) {
+      await accountsStore.updateAccount(
+        editingAccountId.value,
+        accountName.value.trim(),
+        accountType.value,
+        accountInitialBalance.value || 0
+      )
+    } else {
+      await accountsStore.addAccount(
+        accountName.value.trim(),
+        accountType.value,
+        accountInitialBalance.value || 0
+      )
+    }
+    accountFormModalOpen.value = false
+  } catch (err: any) {
+    accountErrorMsg.value = err.message || 'บันทึกไม่สำเร็จ'
+  }
+}
+
+async function deleteAccount(id: string) {
+  if (accountsStore.accounts.length <= 1) {
+    alert('ต้องมีบัญชีอย่างน้อย 1 บัญชีในระบบ')
+    return
+  }
+  if (confirm('คุณแน่ใจว่าต้องการลบกระเป๋าเงินนี้? (ยอดเงินคำนวณจะอัปเดตใหม่)')) {
+    await accountsStore.deleteAccount(id)
+  }
+}
+
+// Manage Budgets Modal State
+const budgetsModalOpen = ref(false)
+const budgetValues = ref<Record<string, number>>({})
+
+function openBudgetsModal() {
+  budgetValues.value = {}
+  // ดึงค่าที่มีอยู่ในระบบ
+  budgetsStore.budgets.forEach((b) => {
+    budgetValues.value[b.id] = b.amount
+  })
+  budgetsModalOpen.value = true
+}
+
+async function saveBudgets() {
+  try {
+    // บันทึกงบรวม
+    const totalVal = budgetValues.value['total']
+    if (totalVal && totalVal > 0) {
+      await budgetsStore.setBudget('total', totalVal)
+    } else {
+      await budgetsStore.deleteBudget('total')
+    }
+
+    // บันทึกแยกหมวดหมู่
+    for (const cat of categoriesOf('expense')) {
+      const val = budgetValues.value[cat.id]
+      if (val && val > 0) {
+        await budgetsStore.setBudget(cat.id, val)
+      } else {
+        await budgetsStore.deleteBudget(cat.id)
+      }
+    }
+    budgetsModalOpen.value = false
+  } catch (err: any) {
+    alert('บันทึกงบประมาณไม่สำเร็จ: ' + err.message)
+  }
+}
 </script>
 
 <template>
@@ -124,6 +237,40 @@ const userInitials = computed(() => {
       </div>
     </div>
 
+    <!-- Manage Accounts Section -->
+    <div class="card bg-base-100 shadow-sm border border-base-200">
+      <div class="card-body p-4 gap-3">
+        <h3 class="text-xs font-semibold uppercase opacity-60 flex items-center gap-2">
+          <Wallet class="w-4 h-4" />
+          {{ t('settings.manage_accounts') || 'จัดการกระเป๋าเงิน / บัญชี' }}
+        </h3>
+        <button
+          class="btn btn-sm btn-outline btn-primary font-sans w-full flex items-center gap-1.5 justify-center"
+          @click="accountsModalOpen = true"
+        >
+          <Wallet class="w-4 h-4" />
+          {{ t('settings.manage_accounts') || 'จัดการกระเป๋าเงิน / บัญชี' }}
+        </button>
+      </div>
+    </div>
+
+    <!-- Manage Budgets Section -->
+    <div class="card bg-base-100 shadow-sm border border-base-200">
+      <div class="card-body p-4 gap-3">
+        <h3 class="text-xs font-semibold uppercase opacity-60 flex items-center gap-2">
+          <Target class="w-4 h-4" />
+          {{ t('settings.manage_budgets') || 'ตั้งงบประมาณรายเดือน' }}
+        </h3>
+        <button
+          class="btn btn-sm btn-outline btn-primary font-sans w-full flex items-center gap-1.5 justify-center"
+          @click="openBudgetsModal"
+        >
+          <Target class="w-4 h-4" />
+          {{ t('settings.manage_budgets') || 'ตั้งงบประมาณรายเดือน' }}
+        </button>
+      </div>
+    </div>
+
     <!-- App Info Card -->
     <div class="card bg-base-100 shadow-sm border border-base-200">
       <div class="card-body p-4 gap-2">
@@ -152,5 +299,163 @@ const userInitials = computed(() => {
         {{ t('settings.logout_btn') }}
       </button>
     </div>
+
+    <!-- โมดัล จัดการกระเป๋าเงิน (Accounts List Modal) -->
+    <dialog class="modal modal-bottom sm:modal-middle" :open="accountsModalOpen">
+      <div class="modal-box font-sans max-w-md">
+        <div class="flex justify-between items-center mb-4">
+          <h3 class="text-lg font-bold">{{ t('settings.manage_accounts') || 'จัดการกระเป๋าเงิน' }}</h3>
+          <button class="btn btn-ghost btn-circle btn-sm" @click="accountsModalOpen = false">
+            <X class="w-5 h-5" />
+          </button>
+        </div>
+
+        <!-- รายการกระเป๋าเงินที่มีอยู่ -->
+        <ul class="flex flex-col gap-2.5 max-h-[50vh] overflow-y-auto mb-4">
+          <li
+            v-for="acc in accountsStore.accounts"
+            :key="acc.id"
+            class="flex items-center justify-between p-3 rounded-lg bg-base-200 border border-base-300"
+          >
+            <div class="min-w-0 flex-1">
+              <p class="font-bold text-sm text-base-content truncate">{{ acc.name }}</p>
+              <p class="text-xs opacity-60 mt-0.5 font-sans">
+                {{ t(`settings.account_type_${acc.type}`) || acc.type.toUpperCase() }} · ยอดเงินต้น: {{ formatMoney(acc.initialBalance) }}
+              </p>
+            </div>
+            <div class="flex gap-1">
+              <button class="btn btn-circle btn-ghost btn-xs text-info" @click="openAccountForm(acc)">
+                <Pencil class="w-3.5 h-3.5" />
+              </button>
+              <button class="btn btn-circle btn-ghost btn-xs text-error" @click="deleteAccount(acc.id)">
+                <Trash2 class="w-3.5 h-3.5" />
+              </button>
+            </div>
+          </li>
+        </ul>
+
+        <button class="btn btn-primary btn-block btn-sm flex items-center gap-1" @click="openAccountForm()">
+          <Plus class="w-4 h-4" />
+          {{ t('settings.add_account') || 'เพิ่มกระเป๋าเงิน' }}
+        </button>
+      </div>
+      <div class="modal-backdrop" @click="accountsModalOpen = false"></div>
+    </dialog>
+
+    <!-- โมดัล ฟอร์มกระเป๋าเงิน (Account Form Modal) -->
+    <dialog class="modal modal-bottom sm:modal-middle" :open="accountFormModalOpen">
+      <div class="modal-box font-sans max-w-sm">
+        <h3 class="mb-4 text-lg font-bold">
+          {{ editingAccountId ? 'แก้ไขกระเป๋าเงิน' : 'เพิ่มกระเป๋าเงินใหม่' }}
+        </h3>
+
+        <div class="flex flex-col gap-3">
+          <label class="form-control">
+            <span class="label-text mb-1">ชื่อกระเป๋าเงิน</span>
+            <input
+              v-model="accountName"
+              type="text"
+              placeholder="เช่น บัญชีกสิกรไทย, เงินสด"
+              class="input input-bordered w-full font-sans"
+            />
+          </label>
+
+          <label class="form-control">
+            <span class="label-text mb-1">ประเภทบัญชี</span>
+            <select v-model="accountType" class="select select-bordered w-full font-sans">
+              <option value="cash">เงินสด (Cash)</option>
+              <option value="bank">บัญชีธนาคาร (Bank)</option>
+              <option value="credit">บัตรเครดิต (Credit Card)</option>
+              <option value="other">อื่น ๆ (Other)</option>
+            </select>
+          </label>
+
+          <label class="form-control">
+            <span class="label-text mb-1">ยอดเงินตั้งต้น (บาท)</span>
+            <input
+              v-model.number="accountInitialBalance"
+              type="number"
+              inputmode="decimal"
+              placeholder="0.00"
+              class="input input-bordered w-full font-sans"
+            />
+          </label>
+
+          <p v-if="accountErrorMsg" class="text-sm text-error font-sans">{{ accountErrorMsg }}</p>
+        </div>
+
+        <div class="modal-action">
+          <button class="btn btn-ghost font-sans" @click="accountFormModalOpen = false">{{ t('groupDetail.cancel') }}</button>
+          <button class="btn btn-primary font-sans" @click="saveAccount">
+            {{ t('groupDetail.save') }}
+          </button>
+        </div>
+      </div>
+      <div class="modal-backdrop" @click="accountFormModalOpen = false"></div>
+    </dialog>
+
+    <!-- โมดัล ตั้งงบประมาณ (Budgets Modal) -->
+    <dialog class="modal modal-bottom sm:modal-middle" :open="budgetsModalOpen">
+      <div class="modal-box font-sans max-w-md">
+        <div class="flex justify-between items-center mb-4">
+          <h3 class="text-lg font-bold">{{ t('settings.manage_budgets') || 'ตั้งงบประมาณรายเดือน' }}</h3>
+          <button class="btn btn-ghost btn-circle btn-sm" @click="budgetsModalOpen = false">
+            <X class="w-5 h-5" />
+          </button>
+        </div>
+
+        <div class="flex flex-col gap-3 max-h-[60vh] overflow-y-auto p-1">
+          <!-- งบประมาณรวมทั้งหมด -->
+          <div class="flex items-center justify-between p-2 rounded-lg bg-primary/10 border border-primary/20 gap-3">
+            <span class="flex items-center gap-2 font-bold text-sm text-primary">
+              <Wallet class="w-4 h-4" />
+              {{ t('groupDetail.split_total') }} (รวมทุกหมวด)
+            </span>
+            <div class="flex items-center gap-1">
+              <input
+                v-model.number="budgetValues['total']"
+                type="number"
+                inputmode="decimal"
+                placeholder="ไม่ระบุ"
+                class="input input-bordered input-sm w-28 text-right font-sans"
+              />
+              <span class="text-xs font-sans">฿</span>
+            </div>
+          </div>
+
+          <div class="divider text-xs opacity-60 my-0 py-0 font-sans">แยกตามหมวดหมู่</div>
+
+          <!-- แยกตามหมวดหมู่รายจ่าย -->
+          <div
+            v-for="cat in categoriesOf('expense')"
+            :key="cat.id"
+            class="flex items-center justify-between p-2 rounded-lg bg-base-200 border border-base-300 gap-3"
+          >
+            <span class="flex items-center gap-2 font-medium text-sm text-base-content">
+              <CategoryIcon :name="cat.icon" size="14" />
+              {{ $t(cat.label) }}
+            </span>
+            <div class="flex items-center gap-1">
+              <input
+                v-model.number="budgetValues[cat.id]"
+                type="number"
+                inputmode="decimal"
+                placeholder="ไม่ระบุ"
+                class="input input-bordered input-sm w-28 text-right font-sans"
+              />
+              <span class="text-xs font-sans">฿</span>
+            </div>
+          </div>
+        </div>
+
+        <div class="modal-action mt-4">
+          <button class="btn btn-ghost font-sans" @click="budgetsModalOpen = false">{{ t('groupDetail.cancel') }}</button>
+          <button class="btn btn-primary font-sans" @click="saveBudgets">
+            {{ t('groupDetail.save') }}
+          </button>
+        </div>
+      </div>
+      <div class="modal-backdrop" @click="budgetsModalOpen = false"></div>
+    </dialog>
   </div>
 </template>

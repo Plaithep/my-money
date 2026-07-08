@@ -8,15 +8,18 @@ import type { Transaction, TransactionType } from '../types'
 import type { NewTransaction } from '../stores/transactions'
 import { useI18n } from 'vue-i18n'
 import { Camera, X } from 'lucide-vue-next'
+import { useAccountsStore } from '../stores/accounts'
 
 const props = defineProps<{
   open: boolean
   transaction?: Transaction | null
+  onSave?: (tx: NewTransaction) => Promise<void> | void
 }>()
 const emit = defineEmits<{
   close: []
-  save: [tx: NewTransaction]
 }>()
+
+const accountsStore = useAccountsStore()
 
 const type = ref<TransactionType>('expense')
 const amount = ref<number | null>(null)
@@ -24,6 +27,7 @@ const category = ref('')
 const note = ref('')
 const date = ref(todayStr())
 const time = ref(nowTimeStr())
+const accountId = ref('')
 const imageData = ref('')
 const saving = ref(false)
 const scanning = ref(false)
@@ -49,6 +53,7 @@ watch(
         note.value = props.transaction.note
         date.value = props.transaction.date
         time.value = props.transaction.time || ''
+        accountId.value = props.transaction.accountId || accountsStore.accounts[0]?.id || ''
         imageData.value = props.transaction.imageData || ''
         scanMessage.value = props.transaction.imageData ? t('transactions.remove_image') || 'แนบรูปแล้ว' : ''
         errorMsg.value = ''
@@ -59,6 +64,7 @@ watch(
         note.value = ''
         date.value = todayStr()
         time.value = nowTimeStr()
+        accountId.value = accountsStore.accounts[0]?.id || ''
         imageData.value = ''
         scanMessage.value = ''
         errorMsg.value = ''
@@ -95,8 +101,11 @@ async function onFileSelected(event: Event) {
     scanMessage.value = slip.amount
       ? t('transactions.scan_success')
       : t('transactions.scan_fail')
-  } catch {
-    scanMessage.value = t('transactions.scan_fail')
+  } catch (error) {
+    const message = error instanceof Error ? error.message : ''
+    scanMessage.value = message.includes('SCAN_AUTH_401')
+      ? t('transactions.scan_auth_error')
+      : t('transactions.scan_fail')
   } finally {
     scanning.value = false
   }
@@ -115,16 +124,22 @@ async function save() {
   }
   saving.value = true
   try {
-    emit('save', {
+    const payload: NewTransaction = {
       type: type.value,
       amount: amount.value,
       category: category.value,
       note: note.value.trim(),
       date: date.value,
+      ...(accountId.value ? { accountId: accountId.value } : {}),
       ...(time.value ? { time: time.value } : {}),
       ...(imageData.value ? { imageData: imageData.value } : {}),
-    })
+    }
+    if (props.onSave) {
+      await props.onSave(payload)
+    }
     emit('close')
+  } catch {
+    errorMsg.value = t('transactions.generic_error') || 'บันทึกรายการไม่สำเร็จ'
   } finally {
     saving.value = false
   }
@@ -207,6 +222,15 @@ async function save() {
           <select v-model="category" class="select select-bordered w-full font-sans">
             <option v-for="c in categories" :key="c.id" :value="c.id">
               {{ $t(c.label) }}
+            </option>
+          </select>
+        </label>
+
+        <label class="form-control" v-if="accountsStore.accounts.length > 0">
+          <span class="label-text mb-1 font-sans">{{ t('transactions.account') || 'กระเป๋าเงิน / บัญชี' }}</span>
+          <select v-model="accountId" class="select select-bordered w-full font-sans">
+            <option v-for="acc in accountsStore.accounts" :key="acc.id" :value="acc.id">
+              {{ acc.name }}
             </option>
           </select>
         </label>

@@ -179,8 +179,8 @@ function closeModal() {
     <TransactionModal
       :open="modalOpen"
       :transaction="editingTransaction"
+      :on-save="save"
       @close="closeModal"
-      @save="save"
     />
 
     <dialog class="modal" :open="!!viewImage" @click="viewImage = ''">

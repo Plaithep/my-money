@@ -1,17 +1,21 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue'
 import { useTransactionsStore } from '../stores/transactions'
+import { useAccountsStore } from '../stores/accounts'
+import { useBudgetsStore } from '../stores/budgets'
 import { addMonths, currentMonth, lastNMonths, monthLabel, monthKey } from '../lib/dates'
 import { formatMoney } from '../lib/money'
 import { expenseByCategory, monthlyTotals, totalsByMonth } from '../lib/summary'
 import { categoryById } from '../lib/categories'
 import { useI18n } from 'vue-i18n'
-import { ChevronLeft, ChevronRight } from 'lucide-vue-next'
+import { ChevronLeft, ChevronRight, Wallet } from 'lucide-vue-next'
 import ExpenseDoughnut from '../components/ExpenseDoughnut.vue'
 import MonthlyBarChart from '../components/MonthlyBarChart.vue'
 import CategoryIcon from '../components/CategoryIcon.vue'
 
 const store = useTransactionsStore()
+const accountsStore = useAccountsStore()
+const budgetsStore = useBudgetsStore()
 const month = ref(currentMonth())
 const { t } = useI18n()
 
@@ -21,6 +25,37 @@ const sixMonths = computed(() => totalsByMonth(store.items, lastNMonths(6)))
 const recent = computed(() =>
   store.items.filter((t) => monthKey(t.date) === month.value).slice(0, 5),
 )
+
+const monthExpensesByCategory = computed(() => {
+  const expenses: Record<string, number> = {}
+  store.items
+    .filter((tx) => tx.type === 'expense' && monthKey(tx.date) === month.value)
+    .forEach((tx) => {
+      expenses[tx.category] = (expenses[tx.category] || 0) + tx.amount
+    })
+  return expenses
+})
+
+const budgetStatuses = computed(() => {
+  return budgetsStore.budgets.map((b) => {
+    const spent = b.id === 'total' ? totals.value.expense : (monthExpensesByCategory.value[b.id] || 0)
+    const pct = b.amount > 0 ? (spent / b.amount) * 100 : 0
+    
+    let colorClass = 'progress-success'
+    if (pct >= 90) colorClass = 'progress-error'
+    else if (pct >= 70) colorClass = 'progress-warning'
+    
+    return {
+      categoryId: b.id,
+      categoryLabel: b.id === 'total' ? t('groupDetail.split_total') : categoryById(b.id).label,
+      categoryIcon: b.id === 'total' ? 'Wallet' : categoryById(b.id).icon,
+      amount: b.amount,
+      spent,
+      pct,
+      colorClass,
+    }
+  }).sort((a, b) => b.pct - a.pct)
+})
 </script>
 
 <template>
@@ -37,6 +72,28 @@ const recent = computed(() =>
       >
         <ChevronRight class="w-5 h-5" />
       </button>
+    </div>
+
+    <!-- กระเป๋าเงินของฉัน -->
+    <div v-if="accountsStore.accounts.length > 0" class="flex flex-col gap-2">
+      <h3 class="text-xs font-bold uppercase tracking-wider opacity-60 px-1">{{ t('dashboard.my_wallets') || 'กระเป๋าเงินของฉัน' }}</h3>
+      <div class="flex gap-3 overflow-x-auto pb-1 scrollbar-none snap-x">
+        <div 
+          v-for="acc in accountsStore.accounts" 
+          :key="acc.id" 
+          class="card bg-base-100 shadow-sm p-3 flex flex-row items-center gap-3 min-w-[160px] flex-1 snap-start"
+        >
+          <div class="p-2 rounded-lg bg-primary/10 text-primary">
+            <Wallet class="w-4 h-4" />
+          </div>
+          <div class="min-w-0 flex-1">
+            <p class="truncate text-xs opacity-60 font-semibold">{{ acc.name }}</p>
+            <p class="text-sm font-bold text-base-content mt-0.5">
+              {{ formatMoney(accountsStore.accountBalances[acc.id] ?? acc.initialBalance) }}
+            </p>
+          </div>
+        </div>
+      </div>
     </div>
 
     <div class="stats stats-vertical w-full bg-base-100 shadow sm:stats-horizontal">
@@ -71,6 +128,35 @@ const recent = computed(() =>
           <p v-else class="py-8 text-center text-sm opacity-60">
             {{ t('dashboard.no_expenses') }}
           </p>
+        </div>
+      </div>
+
+      <!-- สถานะงบประมาณเดือนนี้ -->
+      <div v-if="budgetStatuses.length > 0" class="card bg-base-100 shadow">
+        <div class="card-body p-4">
+          <h3 class="card-title text-base font-sans">{{ t('dashboard.budget_status') || 'สถานะงบประมาณเดือนนี้' }}</h3>
+          <div class="flex flex-col gap-3 mt-2">
+            <div v-for="b in budgetStatuses" :key="b.categoryId" class="flex flex-col gap-1">
+              <div class="flex justify-between items-center text-xs font-semibold">
+                <span class="flex items-center gap-1">
+                  <span v-if="b.categoryId === 'total'" class="p-1 rounded bg-primary/10 text-primary">
+                    <Wallet class="w-3.5 h-3.5" />
+                  </span>
+                  <CategoryIcon v-else :name="b.categoryIcon" size="14" />
+                  {{ b.categoryId === 'total' ? b.categoryLabel : $t(b.categoryLabel) }}
+                </span>
+                <span class="opacity-75">
+                  {{ formatMoney(b.spent) }} / {{ formatMoney(b.amount) }} ({{ b.pct.toFixed(0) }}%)
+                </span>
+              </div>
+              <progress
+                class="progress w-full h-2"
+                :class="b.colorClass"
+                :value="b.spent"
+                :max="b.amount"
+              ></progress>
+            </div>
+          </div>
         </div>
       </div>
 

@@ -203,12 +203,22 @@ export const useGroupsStore = defineStore('groups', () => {
     await deleteDoc(doc(db, 'groups', groupId))
   }
 
+  function cleanUndefined(obj: any) {
+    const clean: any = {}
+    Object.keys(obj).forEach((key) => {
+      if (obj[key] !== undefined) {
+        clean[key] = obj[key]
+      }
+    })
+    return clean
+  }
+
   async function addExpense(
     groupId: string,
     expense: Omit<GroupExpense, 'id' | 'createdAt'>,
   ) {
     await addDoc(collection(db, 'groups', groupId, 'expenses'), {
-      ...expense,
+      ...cleanUndefined(expense),
       createdAt: Date.now(),
     })
   }
@@ -222,7 +232,17 @@ export const useGroupsStore = defineStore('groups', () => {
     expenseId: string,
     expense: Omit<GroupExpense, 'id' | 'createdAt'>,
   ) {
-    await updateDoc(doc(db, 'groups', groupId, 'expenses', expenseId), expense)
+    const updateData = cleanUndefined(expense)
+    if (expense.splitDetails === undefined) {
+      updateData.splitDetails = deleteField()
+    }
+    if (expense.imageData === undefined) {
+      updateData.imageData = deleteField()
+    }
+    await updateDoc(
+      doc(db, 'groups', groupId, 'expenses', expenseId),
+      updateData,
+    )
   }
 
   return {
